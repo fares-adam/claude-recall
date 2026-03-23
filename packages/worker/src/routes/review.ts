@@ -1,0 +1,102 @@
+import { Hono } from 'hono'
+import {
+  getPendingReview,
+  insertPending,
+  updatePendingStatus,
+  batchProcessPending,
+  type AnyDB,
+} from '@recall/core'
+import type { NewPendingReview, SQLiteAdapter } from '@recall/core'
+import { notFound, validationError } from '../middleware/errors.ts'
+import type { SQLiteDB } from '@recall/core'
+
+// pending.ts operations only work on SQLiteDB
+function asSQLiteDB(db: AnyDB): SQLiteDB {
+  return db as SQLiteDB
+}
+
+export function reviewRouter(db: AnyDB) {
+  const app = new Hono()
+  const sqliteDb = asSQLiteDB(db)
+
+  // GET /api/review/pending
+  app.get('/pending', async (c) => {
+    const query = c.req.query()
+    const status = (query['status'] ?? 'pending') as 'pending' | 'approved' | 'declined'
+
+    const items = await getPendingReview(sqliteDb, {
+      project: query['project'],
+      repo: query['repo'],
+      status,
+    })
+    return c.json(items)
+  })
+
+  // POST /api/review/pending
+  app.post('/pending', async (c) => {
+    let body: { candidates: NewPendingReview[] }
+    try {
+      body = await c.req.json<{ candidates: NewPendingReview[] }>()
+    } catch {
+      return validationError(c, 'Invalid JSON body')
+    }
+
+    if (!Array.isArray(body.candidates)) {
+      return validationError(c, 'candidates must be an array')
+    }
+
+    const items = await insertPending(sqliteDb, body.candidates)
+    return c.json({ items, count: items.length }, 201)
+  })
+
+  // PATCH /api/review/:id
+  app.patch('/:id', async (c) => {
+    const id = c.req.param('id')
+
+    let body: { status: 'approved' | 'declined'; edits?: Partial<NewPendingReview> }
+    try {
+      body = await c.req.json<{ status: 'approved' | 'declined'; edits?: Partial<NewPendingReview> }>()
+    } catch {
+      return validationError(c, 'Invalid JSON body')
+    }
+
+    if (!body.status || (body.status !== 'approved' && body.status !== 'declined')) {
+      return validationError(c, 'status must be "approved" or "declined"')
+    }
+
+    try {
+      const updated = await updatePendingStatus(sqliteDb, id, body.status, body.edits)
+      return c.json(updated)
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('not found')) {
+        return notFound(c)
+      }
+      throw err
+    }
+  })
+
+  // POST /api/review/batch
+  app.post('/batch', async (c) => {
+    let body: {
+      approvals: Array<{ id: string; edits?: Partial<NewPendingReview> }>
+      declines: string[]
+    }
+    try {
+      body = await c.req.json<typeof body>()
+    } catch {
+      return validationError(c, 'Invalid JSON body')
+    }
+
+    if (!Array.isArray(body.approvals)) {
+      return validationError(c, 'approvals must be an array')
+    }
+    if (!Array.isArray(body.declines)) {
+      return validationError(c, 'declines must be an array')
+    }
+
+    const result = await batchProcessPending(sqliteDb, body.approvals, body.declines)
+    return c.json(result)
+  })
+
+  return app
+}
