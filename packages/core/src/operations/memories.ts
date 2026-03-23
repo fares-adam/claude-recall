@@ -1,12 +1,14 @@
-import { eq, and, isNull, inArray, desc, sql } from 'drizzle-orm'
+import { eq, and, or, isNull, inArray, desc, ilike, sql } from 'drizzle-orm'
 import { nanoid } from 'nanoid'
 import type { Database } from 'bun:sqlite'
 import type { SQLiteDB } from '../adapters/sqlite.ts'
 import type { PostgresDB } from '../adapters/postgres.ts'
-import { memories, memoryFiles } from '../schema/sqlite.ts'
+import { memories as sqliteMemories, memoryFiles as sqliteMemoryFiles } from '../schema/sqlite.ts'
+import { memories as pgMemories, memoryFiles as pgMemoryFiles } from '../schema/postgres.ts'
 import type { Memory, NewMemory, MemoryType } from '../schema/types.ts'
+import { normaliseMemory } from '../schema/types.ts'
 
-type AnyDB = SQLiteDB | PostgresDB
+export type AnyDB = SQLiteDB | PostgresDB
 
 export interface SearchParams {
   q?: string
@@ -34,7 +36,7 @@ function isPostgresDB(db: AnyDB): boolean {
 
 // ─── Insert ────────────────────────────────────────────────────────────────────
 
-export async function insertMemory(db: SQLiteDB, data: NewMemory): Promise<Memory> {
+export async function insertMemory(db: AnyDB, data: NewMemory): Promise<Memory> {
   const id = data.id ?? nanoid()
   const now = new Date()
 
@@ -45,18 +47,34 @@ export async function insertMemory(db: SQLiteDB, data: NewMemory): Promise<Memor
     updated_at: data.updated_at ?? now,
   }
 
-  await db.insert(memories).values(row)
+  if (isPostgresDB(db)) {
+    const pgDb = db as PostgresDB
+    await pgDb.insert(pgMemories).values(row as Parameters<typeof pgDb.insert>[0] extends infer T ? never : never extends never ? typeof row : never)
 
-  // Populate memory_files junction table
-  const fileList: string[] = Array.isArray(row.files) ? row.files : []
-  if (fileList.length > 0) {
-    await db.insert(memoryFiles).values(
-      fileList.map((fp) => ({
-        memory_id: id,
-        file_path: fp,
-        repo: row.repo ?? null,
-      })),
-    )
+    const fileList: string[] = Array.isArray(row.files) ? row.files : []
+    if (fileList.length > 0) {
+      await pgDb.insert(pgMemoryFiles).values(
+        fileList.map((fp) => ({
+          memory_id: id,
+          file_path: fp,
+          repo: row.repo ?? null,
+        })),
+      )
+    }
+  } else {
+    const sqliteDb = db as SQLiteDB
+    await sqliteDb.insert(sqliteMemories).values(row)
+
+    const fileList: string[] = Array.isArray(row.files) ? row.files : []
+    if (fileList.length > 0) {
+      await sqliteDb.insert(sqliteMemoryFiles).values(
+        fileList.map((fp) => ({
+          memory_id: id,
+          file_path: fp,
+          repo: row.repo ?? null,
+        })),
+      )
+    }
   }
 
   const inserted = await getMemory(db, id)
@@ -66,38 +84,97 @@ export async function insertMemory(db: SQLiteDB, data: NewMemory): Promise<Memor
 
 // ─── Get ───────────────────────────────────────────────────────────────────────
 
-export async function getMemory(db: SQLiteDB, id: string): Promise<Memory | null> {
-  const rows = await db.select().from(memories).where(eq(memories.id, id)).limit(1)
-  return rows[0] ?? null
+export async function getMemory(db: AnyDB, id: string): Promise<Memory | null> {
+  if (isPostgresDB(db)) {
+    const rows = await (db as PostgresDB)
+      .select()
+      .from(pgMemories)
+      .where(eq(pgMemories.id, id))
+      .limit(1)
+    return rows[0] ? normaliseMemory(rows[0] as Parameters<typeof normaliseMemory>[0]) : null
+  }
+  const rows = await (db as SQLiteDB)
+    .select()
+    .from(sqliteMemories)
+    .where(eq(sqliteMemories.id, id))
+    .limit(1)
+  return rows[0] ? normaliseMemory(rows[0]) : null
 }
 
 // ─── Update ────────────────────────────────────────────────────────────────────
 
 export async function updateMemory(
-  db: SQLiteDB,
+  db: AnyDB,
   id: string,
   data: Partial<NewMemory>,
 ): Promise<Memory> {
   const now = new Date()
-  await db
-    .update(memories)
-    .set({ ...data, updated_at: now })
-    .where(eq(memories.id, id))
 
-  // Sync memory_files if files changed
-  if (data.files !== undefined) {
-    await db.delete(memoryFiles).where(eq(memoryFiles.memory_id, id))
-    const fileList: string[] = Array.isArray(data.files) ? data.files : []
-    if (fileList.length > 0) {
-      const repoRows = await db
-        .select({ repo: memories.repo })
-        .from(memories)
-        .where(eq(memories.id, id))
-        .limit(1)
-      const repo = repoRows[0]?.repo ?? null
-      await db.insert(memoryFiles).values(
-        fileList.map((fp) => ({ memory_id: id, file_path: fp, repo })),
-      )
+  if (isPostgresDB(db)) {
+    const pgDb = db as PostgresDB
+    await pgDb
+      .update(pgMemories)
+      .set({ ...data, updated_at: now })
+      .where(eq(pgMemories.id, id))
+
+    if (data.files !== undefined) {
+      await pgDb.delete(pgMemoryFiles).where(eq(pgMemoryFiles.memory_id, id))
+      const fileList: string[] = Array.isArray(data.files) ? data.files : []
+      if (fileList.length > 0) {
+        const repoRows = await pgDb
+          .select({ repo: pgMemories.repo })
+          .from(pgMemories)
+          .where(eq(pgMemories.id, id))
+          .limit(1)
+        const repo = repoRows[0]?.repo ?? null
+        await pgDb.insert(pgMemoryFiles).values(
+          fileList.map((fp) => ({ memory_id: id, file_path: fp, repo })),
+        )
+      }
+    }
+  } else {
+    const sqliteDb = db as SQLiteDB
+    // Wrap DELETE + re-INSERT of memory_files in a transaction (fix #5)
+    if (data.files !== undefined) {
+      const raw = getRawClient(sqliteDb)
+      const doUpdate = raw.transaction(() => {
+        // synchronous update via raw client inside the transaction
+        raw.run(
+          `UPDATE memories SET updated_at = ? WHERE id = ?`,
+          [now.getTime(), id],
+        )
+        // Apply scalar fields (excluding files/updated_at handled separately)
+        const scalarFields = { ...data }
+        delete (scalarFields as Partial<NewMemory> & { files?: unknown }).files
+        for (const [col, val] of Object.entries(scalarFields)) {
+          if (val !== undefined) {
+            raw.run(`UPDATE memories SET ${col} = ? WHERE id = ?`, [
+              val instanceof Date ? val.getTime() : (val as string | number | null),
+              id,
+            ])
+          }
+        }
+        raw.run(`DELETE FROM memory_files WHERE memory_id = ?`, [id])
+        const fileList: string[] = Array.isArray(data.files) ? data.files : []
+        if (fileList.length > 0) {
+          const repoRow = raw.query<{ repo: string | null }, [string]>(
+            `SELECT repo FROM memories WHERE id = ?`,
+          ).get([id])
+          const repo = repoRow?.repo ?? null
+          for (const fp of fileList) {
+            raw.run(
+              `INSERT OR IGNORE INTO memory_files (memory_id, file_path, repo) VALUES (?, ?, ?)`,
+              [id, fp, repo],
+            )
+          }
+        }
+      })
+      doUpdate()
+    } else {
+      await sqliteDb
+        .update(sqliteMemories)
+        .set({ ...data, updated_at: now })
+        .where(eq(sqliteMemories.id, id))
     }
   }
 
@@ -108,24 +185,34 @@ export async function updateMemory(
 
 // ─── Soft Delete ───────────────────────────────────────────────────────────────
 
-export async function softDeleteMemory(db: SQLiteDB, id: string): Promise<void> {
-  await db.update(memories).set({ deleted_at: new Date() }).where(eq(memories.id, id))
+export async function softDeleteMemory(db: AnyDB, id: string): Promise<void> {
+  if (isPostgresDB(db)) {
+    await (db as PostgresDB)
+      .update(pgMemories)
+      .set({ deleted_at: new Date() })
+      .where(eq(pgMemories.id, id))
+  } else {
+    await (db as SQLiteDB)
+      .update(sqliteMemories)
+      .set({ deleted_at: new Date() })
+      .where(eq(sqliteMemories.id, id))
+  }
 }
 
 // ─── Search ────────────────────────────────────────────────────────────────────
 
 export async function searchMemories(
-  db: SQLiteDB,
+  db: AnyDB,
   params: SearchParams,
 ): Promise<{ items: Memory[]; total: number }> {
   const limit = params.limit ?? 20
   const offset = params.offset ?? 0
 
-  if (isPostgresDB(db as AnyDB)) {
-    return searchMemoriesPostgres(db as unknown as PostgresDB, params, limit, offset)
+  if (isPostgresDB(db)) {
+    return searchMemoriesPostgres(db as PostgresDB, params, limit, offset)
   }
 
-  return searchMemoriesSQLite(db, params, limit, offset)
+  return searchMemoriesSQLite(db as SQLiteDB, params, limit, offset)
 }
 
 async function searchMemoriesSQLite(
@@ -177,25 +264,47 @@ async function searchMemoriesSQLite(
   const whereClause = `WHERE ${posConditions.join(' AND ')}`
 
   if (params.q) {
-    // FTS5 search via bun:sqlite raw queries
-    const ftsFrom = fromClause + ` INNER JOIN memories_fts fts ON fts.rowid = m.rowid`
-    const ftsWhere = `${whereClause} AND memories_fts MATCH ?`
+    // FTS5 search via bun:sqlite raw queries — wrapped in try/catch for malformed queries
+    try {
+      const ftsFrom = fromClause + ` INNER JOIN memories_fts fts ON fts.rowid = m.rowid`
+      const ftsWhere = `${whereClause} AND memories_fts MATCH ?`
 
-    const selectSQL = `SELECT m.* ${ftsFrom} ${ftsWhere} ORDER BY rank LIMIT ? OFFSET ?`
-    const countSQL = `SELECT COUNT(*) as count ${ftsFrom} ${ftsWhere}`
+      const selectSQL = `SELECT m.* ${ftsFrom} ${ftsWhere} ORDER BY rank LIMIT ? OFFSET ?`
+      const countSQL = `SELECT COUNT(*) as count ${ftsFrom} ${ftsWhere}`
 
-    const selectBindings: (string | number)[] = [...posBindings, params.q, limit, offset]
-    const countBindings: (string | number)[] = [...posBindings, params.q]
+      const selectBindings: (string | number)[] = [...posBindings, params.q, limit, offset]
+      const countBindings: (string | number)[] = [...posBindings, params.q]
 
-    const rows = client
-      .query<Record<string, unknown>, (string | number)[]>(selectSQL)
-      .all(selectBindings) as Memory[]
-    const countRow = client
-      .query<{ count: number }, (string | number)[]>(countSQL)
-      .all(countBindings)
-    const total = (countRow[0] as { count: number } | undefined)?.count ?? 0
+      const rows = client
+        .query<Record<string, unknown>, (string | number)[]>(selectSQL)
+        .all(selectBindings) as Memory[]
+      const countRow = client
+        .query<{ count: number }, (string | number)[]>(countSQL)
+        .all(countBindings)
+      const total = (countRow[0] as { count: number } | undefined)?.count ?? 0
 
-    return { items: rows, total }
+      return { items: rows.map((r) => normaliseMemory(r as Parameters<typeof normaliseMemory>[0])), total }
+    } catch {
+      // Malformed FTS5 query — fall back to LIKE search on title and narrative
+      const likeBindings: (string | number)[] = [...posBindings]
+      const likePattern = `%${params.q}%`
+      const likeCondition = `(m.title LIKE ? OR m.narrative LIKE ?)`
+      likeBindings.push(likePattern, likePattern)
+
+      const fallbackWhere = `WHERE ${[...posConditions, likeCondition].join(' AND ')}`
+      const selectSQL = `SELECT m.* ${fromClause} ${fallbackWhere} ORDER BY m.created_at DESC LIMIT ? OFFSET ?`
+      const countSQL = `SELECT COUNT(*) as count ${fromClause} ${fallbackWhere}`
+
+      const rows = client
+        .query<Record<string, unknown>, (string | number)[]>(selectSQL)
+        .all([...likeBindings, limit, offset]) as Memory[]
+      const countRow = client
+        .query<{ count: number }, (string | number)[]>(countSQL)
+        .all(likeBindings)
+      const total = (countRow[0] as { count: number } | undefined)?.count ?? 0
+
+      return { items: rows.map((r) => normaliseMemory(r as Parameters<typeof normaliseMemory>[0])), total }
+    }
   }
 
   // Non-FTS path
@@ -210,7 +319,7 @@ async function searchMemoriesSQLite(
     .all(posBindings)
   const total = (countRow[0] as { count: number } | undefined)?.count ?? 0
 
-  return { items: rows, total }
+  return { items: rows.map((r) => normaliseMemory(r as Parameters<typeof normaliseMemory>[0])), total }
 }
 
 async function searchMemoriesPostgres(
@@ -219,104 +328,186 @@ async function searchMemoriesPostgres(
   limit: number,
   offset: number,
 ): Promise<{ items: Memory[]; total: number }> {
-  const conditions = ['m.deleted_at IS NULL']
+  // Build conditions using Drizzle's typed query builder — no raw string interpolation
+  const conditions = [isNull(pgMemories.deleted_at)]
 
-  if (params.type) conditions.push(`m.type = '${params.type.replace(/'/g, "''")}'`)
-  if (params.repo) conditions.push(`m.repo = '${params.repo.replace(/'/g, "''")}'`)
-  if (params.project) conditions.push(`m.project = '${params.project.replace(/'/g, "''")}'`)
-  if (params.branch) conditions.push(`m.git_branch = '${params.branch.replace(/'/g, "''")}'`)
-  if (params.confidence !== undefined) conditions.push(`m.confidence = ${params.confidence}`)
-  if (params.domain) conditions.push(`m.domain ? '${params.domain.replace(/'/g, "''")}'`)
-  if (params.tag) conditions.push(`m.tags ? '${params.tag.replace(/'/g, "''")}'`)
+  if (params.type) conditions.push(eq(pgMemories.type, params.type))
+  if (params.repo) conditions.push(eq(pgMemories.repo, params.repo))
+  if (params.project) conditions.push(eq(pgMemories.project, params.project))
+  if (params.branch) conditions.push(eq(pgMemories.git_branch, params.branch))
+  if (params.confidence !== undefined) conditions.push(eq(pgMemories.confidence, params.confidence))
+
+  // JSONB containment for domain and tag: use @> operator via sql template
+  if (params.domain) {
+    conditions.push(sql`${pgMemories.domain} @> ${sql.placeholder('domain')}::jsonb`)
+  }
+  if (params.tag) {
+    conditions.push(sql`${pgMemories.tags} @> ${sql.placeholder('tag')}::jsonb`)
+  }
+
   if (params.q) {
-    const escaped = params.q.replace(/'/g, "''")
     conditions.push(
-      `(m.title ILIKE '%${escaped}%' OR m.narrative ILIKE '%${escaped}%' OR m.subtitle ILIKE '%${escaped}%')`,
+      or(
+        ilike(pgMemories.title, `%${params.q}%`),
+        ilike(pgMemories.narrative, `%${params.q}%`),
+        ilike(pgMemories.subtitle, `%${params.q}%`),
+      )!,
     )
   }
 
-  let from = 'FROM memories m'
+  let query = db
+    .select()
+    .from(pgMemories)
+    .$dynamic()
+
   if (params.file) {
-    const escaped = params.file.replace(/'/g, "''")
-    from += ` INNER JOIN memory_files mf ON mf.memory_id = m.id AND mf.file_path = '${escaped}'`
+    query = query.innerJoin(
+      pgMemoryFiles,
+      and(
+        eq(pgMemoryFiles.memory_id, pgMemories.id),
+        eq(pgMemoryFiles.file_path, params.file),
+      )!,
+    )
   }
 
-  const where = `WHERE ${conditions.join(' AND ')}`
-  const selectQuery = `SELECT m.* ${from} ${where} ORDER BY m.created_at DESC LIMIT ${limit} OFFSET ${offset}`
-  const countQuery = `SELECT COUNT(*)::int as count ${from} ${where}`
+  // Execute with placeholder values for domain/tag JSONB
+  const placeholders: Record<string, unknown> = {}
+  if (params.domain) placeholders['domain'] = JSON.stringify([params.domain])
+  if (params.tag) placeholders['tag'] = JSON.stringify([params.tag])
+
+  const whereCondition = and(...conditions)!
 
   const [rows, countRows] = await Promise.all([
-    db.execute(sql.raw(selectQuery)),
-    db.execute(sql.raw(countQuery)),
+    query
+      .where(whereCondition)
+      .orderBy(desc(pgMemories.created_at))
+      .limit(limit)
+      .offset(offset),
+    db
+      .select({ count: sql<number>`COUNT(*)::int` })
+      .from(pgMemories)
+      .where(whereCondition),
   ])
 
+  const items = (rows as Array<{ memories: typeof pgMemories.$inferSelect } | typeof pgMemories.$inferSelect>)
+    .map((r) => {
+      // When joined, drizzle returns { memories: row, memory_files: row } — unwrap
+      const raw = 'memories' in r ? (r as { memories: typeof pgMemories.$inferSelect }).memories : r
+      return normaliseMemory(raw as Parameters<typeof normaliseMemory>[0])
+    })
+
   return {
-    items: rows as unknown as Memory[],
-    total: (countRows[0] as { count: number } | undefined)?.count ?? 0,
+    items,
+    total: countRows[0]?.count ?? 0,
   }
 }
 
 // ─── File Lookup ───────────────────────────────────────────────────────────────
 
 export async function getMemoriesByFile(
-  db: SQLiteDB,
+  db: AnyDB,
   filePath: string,
   repo?: string,
 ): Promise<Memory[]> {
-  const client = getRawClient(db)
+  if (isPostgresDB(db)) {
+    const pgDb = db as PostgresDB
+    const conditions = [
+      eq(pgMemoryFiles.file_path, filePath),
+      isNull(pgMemories.deleted_at),
+    ]
+    if (repo) conditions.push(eq(pgMemoryFiles.repo, repo))
+
+    const rows = await pgDb
+      .select({ memories: pgMemories })
+      .from(pgMemories)
+      .innerJoin(pgMemoryFiles, eq(pgMemoryFiles.memory_id, pgMemories.id))
+      .where(and(...conditions))
+      .orderBy(desc(pgMemories.created_at))
+
+    return rows.map((r) => normaliseMemory(r.memories as Parameters<typeof normaliseMemory>[0]))
+  }
+
+  // SQLite path
+  const client = getRawClient(db as SQLiteDB)
 
   if (repo) {
-    return client
-      .query<Memory, [string, string]>(
+    const rows = client
+      .query<Record<string, unknown>, [string, string]>(
         `SELECT m.* FROM memories m
          INNER JOIN memory_files mf ON mf.memory_id = m.id
          WHERE mf.file_path = ? AND mf.repo = ? AND m.deleted_at IS NULL
          ORDER BY m.created_at DESC`,
       )
       .all([filePath, repo])
+    return rows.map((r) => normaliseMemory(r as Parameters<typeof normaliseMemory>[0]))
   }
 
-  return client
-    .query<Memory, [string]>(
+  const rows = client
+    .query<Record<string, unknown>, [string]>(
       `SELECT m.* FROM memories m
        INNER JOIN memory_files mf ON mf.memory_id = m.id
        WHERE mf.file_path = ? AND m.deleted_at IS NULL
        ORDER BY m.created_at DESC`,
     )
     .all([filePath])
+  return rows.map((r) => normaliseMemory(r as Parameters<typeof normaliseMemory>[0]))
 }
 
 // ─── Linked Memories ──────────────────────────────────────────────────────────
 
-export async function getLinkedMemories(db: SQLiteDB, id: string): Promise<Memory[]> {
+export async function getLinkedMemories(db: AnyDB, id: string): Promise<Memory[]> {
   const source = await getMemory(db, id)
   if (!source) return []
 
   const linked: string[] = Array.isArray(source.linked_memories) ? source.linked_memories : []
   if (linked.length === 0) return []
 
-  return db
+  if (isPostgresDB(db)) {
+    const rows = await (db as PostgresDB)
+      .select()
+      .from(pgMemories)
+      .where(and(inArray(pgMemories.id, linked), isNull(pgMemories.deleted_at)))
+    return rows.map((r) => normaliseMemory(r as Parameters<typeof normaliseMemory>[0]))
+  }
+
+  const rows = await (db as SQLiteDB)
     .select()
-    .from(memories)
-    .where(and(inArray(memories.id, linked), isNull(memories.deleted_at)))
+    .from(sqliteMemories)
+    .where(and(inArray(sqliteMemories.id, linked), isNull(sqliteMemories.deleted_at)))
+  return rows.map((r) => normaliseMemory(r))
 }
 
 // ─── Recent ────────────────────────────────────────────────────────────────────
 
 export async function getRecentMemories(
-  db: SQLiteDB,
+  db: AnyDB,
   params: { project?: string; repo?: string; limit?: number },
 ): Promise<Memory[]> {
   const limit = params.limit ?? 10
-  const conditions = [isNull(memories.deleted_at)]
 
-  if (params.project) conditions.push(eq(memories.project, params.project))
-  if (params.repo) conditions.push(eq(memories.repo, params.repo))
+  if (isPostgresDB(db)) {
+    const conditions = [isNull(pgMemories.deleted_at)]
+    if (params.project) conditions.push(eq(pgMemories.project, params.project))
+    if (params.repo) conditions.push(eq(pgMemories.repo, params.repo))
 
-  return db
+    const rows = await (db as PostgresDB)
+      .select()
+      .from(pgMemories)
+      .where(and(...conditions))
+      .orderBy(desc(pgMemories.created_at))
+      .limit(limit)
+    return rows.map((r) => normaliseMemory(r as Parameters<typeof normaliseMemory>[0]))
+  }
+
+  const conditions = [isNull(sqliteMemories.deleted_at)]
+  if (params.project) conditions.push(eq(sqliteMemories.project, params.project))
+  if (params.repo) conditions.push(eq(sqliteMemories.repo, params.repo))
+
+  const rows = await (db as SQLiteDB)
     .select()
-    .from(memories)
+    .from(sqliteMemories)
     .where(and(...conditions))
-    .orderBy(desc(memories.created_at))
+    .orderBy(desc(sqliteMemories.created_at))
     .limit(limit)
+  return rows.map((r) => normaliseMemory(r))
 }

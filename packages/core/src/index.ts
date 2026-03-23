@@ -25,7 +25,7 @@ export type {
   Domain,
   MemoryType,
 } from './schema/types.ts'
-export { DOMAINS, MEMORY_TYPES } from './schema/types.ts'
+export { DOMAINS, MEMORY_TYPES, normaliseMemory, normalisePendingReview, normaliseSession } from './schema/types.ts'
 
 // Adapters
 export { getDatabase } from './adapters/index.ts'
@@ -47,7 +47,7 @@ export {
   getLinkedMemories,
   getRecentMemories,
 } from './operations/memories.ts'
-export type { SearchParams } from './operations/memories.ts'
+export type { SearchParams, AnyDB } from './operations/memories.ts'
 
 // Operations — pending
 export {

@@ -1,8 +1,15 @@
-import { eq, and, isNull } from 'drizzle-orm'
+import { eq, and, inArray } from 'drizzle-orm'
 import { nanoid } from 'nanoid'
 import type { SQLiteDB } from '../adapters/sqlite.ts'
 import { pendingReview, memories, memoryFiles } from '../schema/sqlite.ts'
 import type { Memory, NewMemory, NewPendingReview, PendingReview } from '../schema/types.ts'
+import { normaliseMemory, normalisePendingReview } from '../schema/types.ts'
+
+// Helper to get the raw bun:sqlite Database from a drizzle SQLiteDB
+import type { Database } from 'bun:sqlite'
+function getRawClient(db: SQLiteDB): Database {
+  return (db as unknown as { $client: Database }).$client
+}
 
 // ─── Insert ────────────────────────────────────────────────────────────────────
 
@@ -20,18 +27,19 @@ export async function insertPending(
 
   await db.insert(pendingReview).values(rows)
 
-  // Fetch back in insertion order
+  // Fetch all inserted rows in a single query (fix #4 — no N+1)
   const ids = rows.map((r) => r.id as string)
-  const inserted: PendingReview[] = []
-  for (const id of ids) {
-    const rows2 = await db
-      .select()
-      .from(pendingReview)
-      .where(eq(pendingReview.id, id))
-      .limit(1)
-    if (rows2[0]) inserted.push(rows2[0])
-  }
-  return inserted
+  const inserted = await db
+    .select()
+    .from(pendingReview)
+    .where(inArray(pendingReview.id, ids))
+
+  // Return in original insertion order
+  const byId = new Map(inserted.map((r) => [r.id, r]))
+  return ids
+    .map((id) => byId.get(id))
+    .filter((r): r is typeof inserted[0] => r !== undefined)
+    .map((r) => normalisePendingReview(r))
 }
 
 // ─── Get Pending ───────────────────────────────────────────────────────────────
@@ -48,11 +56,13 @@ export async function getPendingReview(
   const status = params.status ?? 'pending'
   conditions.push(eq(pendingReview.status, status))
 
-  return db
+  const rows = await db
     .select()
     .from(pendingReview)
     .where(conditions.length > 0 ? and(...conditions) : undefined)
     .orderBy(pendingReview.created_at)
+
+  return rows.map((r) => normalisePendingReview(r))
 }
 
 // ─── Update Status ─────────────────────────────────────────────────────────────
@@ -72,7 +82,7 @@ export async function updatePendingStatus(
 
   const rows = await db.select().from(pendingReview).where(eq(pendingReview.id, id)).limit(1)
   if (!rows[0]) throw new Error(`Pending review not found: ${id}`)
-  return rows[0]
+  return normalisePendingReview(rows[0])
 }
 
 // ─── Batch Process ─────────────────────────────────────────────────────────────
@@ -82,9 +92,11 @@ export async function batchProcessPending(
   approvals: Array<{ id: string; edits?: Partial<NewPendingReview> }>,
   declines: string[],
 ): Promise<{ saved: Memory[]; declined: number }> {
-  const saved: Memory[] = []
+  const raw = getRawClient(db)
+  const savedIds: string[] = []
 
-  // Process approvals
+  // Process each approval atomically — insert memory + mark approved in one transaction
+  // (fix #6 — prevents partial state if process crashes mid-approval)
   for (const { id, edits } of approvals) {
     const rows = await db
       .select()
@@ -98,7 +110,6 @@ export async function batchProcessPending(
     // Apply edits on top of pending data
     const merged = { ...pending, ...edits }
 
-    // Create memory from pending
     const memoryId = nanoid()
     const now = new Date()
 
@@ -123,39 +134,76 @@ export async function batchProcessPending(
       deleted_at: null,
     }
 
-    await db.insert(memories).values(newMemory)
-
-    // Populate memory_files
     const fileList: string[] = Array.isArray(newMemory.files) ? newMemory.files : []
-    if (fileList.length > 0) {
-      await db.insert(memoryFiles).values(
-        fileList.map((fp) => ({
-          memory_id: memoryId,
-          file_path: fp,
-          repo: newMemory.repo ?? null,
-        })),
-      )
-    }
 
-    // Mark pending as approved
+    // Atomically: insert memory + insert memory_files + mark pending approved (fix #6)
+    const doApproval = raw.transaction(() => {
+      raw.run(
+        `INSERT INTO memories
+          (id, type, domain, title, subtitle, narrative, facts, project, repo, files, tags,
+           git_branch, confidence, linked_memories, session_id, created_at, updated_at, deleted_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          newMemory.id!,
+          newMemory.type,
+          JSON.stringify(newMemory.domain ?? []),
+          newMemory.title,
+          newMemory.subtitle ?? null,
+          newMemory.narrative,
+          JSON.stringify(newMemory.facts ?? []),
+          newMemory.project ?? null,
+          newMemory.repo ?? null,
+          JSON.stringify(newMemory.files ?? []),
+          JSON.stringify(newMemory.tags ?? []),
+          newMemory.git_branch ?? null,
+          newMemory.confidence ?? 2,
+          JSON.stringify(newMemory.linked_memories ?? []),
+          newMemory.session_id ?? null,
+          now.getTime(),
+          now.getTime(),
+          null,
+        ],
+      )
+
+      for (const fp of fileList) {
+        raw.run(
+          `INSERT OR IGNORE INTO memory_files (memory_id, file_path, repo) VALUES (?, ?, ?)`,
+          [memoryId, fp, newMemory.repo ?? null],
+        )
+      }
+
+      raw.run(
+        `UPDATE pending_review SET status = 'approved' WHERE id = ?`,
+        [id],
+      )
+    })
+
+    doApproval()
+    savedIds.push(memoryId)
+  }
+
+  // Process declines — batch update in one query
+  if (declines.length > 0) {
+    // Use inArray for a single query rather than one per id
     await db
       .update(pendingReview)
-      .set({ status: 'approved' })
-      .where(eq(pendingReview.id, id))
+      .set({ status: 'declined' })
+      .where(inArray(pendingReview.id, declines))
+  }
 
+  // Fetch all saved memories in one query (fix #4)
+  const saved: Memory[] = []
+  if (savedIds.length > 0) {
     const memRows = await db
       .select()
       .from(memories)
-      .where(eq(memories.id, memoryId))
-      .limit(1)
+      .where(inArray(memories.id, savedIds))
 
-    if (memRows[0]) saved.push(memRows[0])
-  }
-
-  // Process declines
-  if (declines.length > 0) {
-    for (const id of declines) {
-      await db.update(pendingReview).set({ status: 'declined' }).where(eq(pendingReview.id, id))
+    // Return in the same order as approvals were processed
+    const byId = new Map(memRows.map((r) => [r.id, r]))
+    for (const id of savedIds) {
+      const r = byId.get(id)
+      if (r) saved.push(normaliseMemory(r))
     }
   }
 

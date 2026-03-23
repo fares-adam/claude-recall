@@ -27,7 +27,8 @@ function readConfigFile(dataDir: string): Partial<RecallConfig> {
   try {
     const raw = readFileSync(configPath, 'utf-8')
     return JSON.parse(raw) as Partial<RecallConfig>
-  } catch {
+  } catch (err) {
+    console.error(`[recall] Warning: failed to parse config file at ${configPath}:`, err)
     return {}
   }
 }
