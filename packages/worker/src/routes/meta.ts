@@ -1,12 +1,18 @@
 import { Hono } from 'hono'
 import { sql } from 'drizzle-orm'
+import { readFileSync } from 'fs'
+import { join, dirname } from 'path'
+import { fileURLToPath } from 'url'
 import type { AnyDB, SQLiteDB, PostgresDB } from '@recall/core'
 import type { MemoryType } from '@recall/core'
 import { MEMORY_TYPES } from '@recall/core'
 import type { Database } from 'bun:sqlite'
 
+const __dirname = dirname(fileURLToPath(import.meta.url))
+const pkg = JSON.parse(readFileSync(join(__dirname, '../../package.json'), 'utf-8'))
+
 const START_TIME = Date.now()
-const VERSION = '0.1.0'
+const VERSION: string = pkg.version
 
 // Detect SQLite vs Postgres DB
 function isSQLiteDB(db: AnyDB): db is SQLiteDB {

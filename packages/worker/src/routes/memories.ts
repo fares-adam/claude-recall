@@ -7,11 +7,13 @@ import {
   insertMemory,
   updateMemory,
   softDeleteMemory,
+  MEMORY_TYPES,
   type AnyDB,
   type SearchParams,
 } from '@recall/core'
 import type { NewMemory } from '@recall/core'
 import { notFound, validationError } from '../middleware/errors.ts'
+import { parseIntParam } from '../utils.ts'
 
 export function memoriesRouter(db: AnyDB) {
   const app = new Hono()
@@ -19,6 +21,10 @@ export function memoriesRouter(db: AnyDB) {
   // GET /api/memories
   app.get('/', async (c) => {
     const query = c.req.query()
+
+    if (query['type'] !== undefined && !(MEMORY_TYPES as readonly string[]).includes(query['type'])) {
+      return validationError(c, `type must be one of: ${MEMORY_TYPES.join(', ')}`)
+    }
 
     const params: SearchParams = {
       q: query['q'],
@@ -29,9 +35,9 @@ export function memoriesRouter(db: AnyDB) {
       tag: query['tag'],
       branch: query['branch'],
       file: query['file'],
-      limit: query['limit'] !== undefined ? parseInt(query['limit'], 10) : 50,
-      offset: query['offset'] !== undefined ? parseInt(query['offset'], 10) : 0,
-      confidence: query['confidence'] !== undefined ? parseInt(query['confidence'], 10) : undefined,
+      limit: parseIntParam(query['limit'], 50),
+      offset: parseIntParam(query['offset'], 0),
+      confidence: query['confidence'] !== undefined ? parseIntParam(query['confidence'], 0) : undefined,
     }
 
     const result = await searchMemories(db, params)
@@ -85,6 +91,9 @@ export function memoriesRouter(db: AnyDB) {
     }
 
     if (!body.type) return validationError(c, 'type is required')
+    if (!(MEMORY_TYPES as readonly string[]).includes(body.type)) {
+      return validationError(c, `type must be one of: ${MEMORY_TYPES.join(', ')}`)
+    }
     if (!body.title) return validationError(c, 'title is required')
     if (!body.narrative) return validationError(c, 'narrative is required')
 

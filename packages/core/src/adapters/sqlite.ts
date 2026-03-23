@@ -13,6 +13,10 @@ export interface SQLiteAdapter {
   close(): void
 }
 
+export function isSQLiteDB(db: object): db is SQLiteDB {
+  return '$client' in db
+}
+
 export function createSQLiteAdapter(config: RecallConfig, dbPath?: string): SQLiteAdapter {
   const dataDir = join(config.dataDir, 'data')
   if (!existsSync(dataDir)) {

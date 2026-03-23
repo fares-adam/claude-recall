@@ -4,27 +4,31 @@ import {
   getSession,
   upsertSession,
   updateSession,
+  isSQLiteDB,
   type AnyDB,
 } from '@recall/core'
 import type { NewSession } from '@recall/core'
 import type { SQLiteDB } from '@recall/core'
 import { notFound, validationError } from '../middleware/errors.ts'
-
-// sessions.ts operations only work on SQLiteDB
-function asSQLiteDB(db: AnyDB): SQLiteDB {
-  return db as SQLiteDB
-}
+import { parseIntParam } from '../utils.ts'
 
 export function sessionsRouter(db: AnyDB) {
   const app = new Hono()
-  const sqliteDb = asSQLiteDB(db)
+
+  if (!isSQLiteDB(db)) {
+    return app.all('*', (c) => {
+      return c.json({ error: 'Postgres adapter not yet supported for this route' }, 500)
+    })
+  }
+
+  const sqliteDb = db as SQLiteDB
 
   // GET /api/sessions
   app.get('/', async (c) => {
     const query = c.req.query()
 
-    const limit = query['limit'] !== undefined ? parseInt(query['limit'], 10) : 20
-    const offset = query['offset'] !== undefined ? parseInt(query['offset'], 10) : 0
+    const limit = parseIntParam(query['limit'], 20)
+    const offset = parseIntParam(query['offset'], 0)
 
     const result = await listSessions(sqliteDb, {
       project: query['project'],

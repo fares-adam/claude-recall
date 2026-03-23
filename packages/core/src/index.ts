@@ -29,7 +29,7 @@ export { DOMAINS, MEMORY_TYPES, normaliseMemory, normalisePendingReview, normali
 
 // Adapters
 export { getDatabase } from './adapters/index.ts'
-export { createSQLiteAdapter } from './adapters/sqlite.ts'
+export { createSQLiteAdapter, isSQLiteDB } from './adapters/sqlite.ts'
 export { createPostgresAdapter } from './adapters/postgres.ts'
 export type { DatabaseAdapter, SQLiteAdapter, SQLiteDB, PostgresAdapter, PostgresDB } from './adapters/index.ts'
 

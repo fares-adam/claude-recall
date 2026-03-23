@@ -4,20 +4,23 @@ import {
   insertPending,
   updatePendingStatus,
   batchProcessPending,
+  isSQLiteDB,
   type AnyDB,
 } from '@recall/core'
-import type { NewPendingReview, SQLiteAdapter } from '@recall/core'
-import { notFound, validationError } from '../middleware/errors.ts'
+import type { NewPendingReview } from '@recall/core'
 import type { SQLiteDB } from '@recall/core'
-
-// pending.ts operations only work on SQLiteDB
-function asSQLiteDB(db: AnyDB): SQLiteDB {
-  return db as SQLiteDB
-}
+import { notFound, validationError } from '../middleware/errors.ts'
 
 export function reviewRouter(db: AnyDB) {
   const app = new Hono()
-  const sqliteDb = asSQLiteDB(db)
+
+  if (!isSQLiteDB(db)) {
+    return app.all('*', (c) => {
+      return c.json({ error: 'Postgres adapter not yet supported for this route' }, 500)
+    })
+  }
+
+  const sqliteDb = db as SQLiteDB
 
   // GET /api/review/pending
   app.get('/pending', async (c) => {
@@ -43,6 +46,10 @@ export function reviewRouter(db: AnyDB) {
 
     if (!Array.isArray(body.candidates)) {
       return validationError(c, 'candidates must be an array')
+    }
+
+    if (body.candidates.length === 0) {
+      return validationError(c, 'candidates array cannot be empty')
     }
 
     const items = await insertPending(sqliteDb, body.candidates)
