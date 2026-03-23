@@ -1,0 +1,37 @@
+import { Database } from 'bun:sqlite'
+import { drizzle } from 'drizzle-orm/bun-sqlite'
+import { mkdirSync, existsSync } from 'fs'
+import { join } from 'path'
+import type { RecallConfig } from '../config.ts'
+import * as schema from '../schema/sqlite.ts'
+
+export type SQLiteDB = ReturnType<typeof drizzle<typeof schema>>
+
+export interface SQLiteAdapter {
+  db: SQLiteDB
+  raw: Database
+  close(): void
+}
+
+export function createSQLiteAdapter(config: RecallConfig, dbPath?: string): SQLiteAdapter {
+  const dataDir = join(config.dataDir, 'data')
+  if (!existsSync(dataDir)) {
+    mkdirSync(dataDir, { recursive: true })
+  }
+
+  const resolvedPath = dbPath ?? join(dataDir, 'recall.db')
+  const raw = new Database(resolvedPath)
+
+  raw.exec('PRAGMA journal_mode = WAL')
+  raw.exec('PRAGMA foreign_keys = ON')
+
+  const db = drizzle(raw, { schema })
+
+  return {
+    db,
+    raw,
+    close() {
+      raw.close()
+    },
+  }
+}

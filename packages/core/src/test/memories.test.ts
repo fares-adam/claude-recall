@@ -1,0 +1,214 @@
+import { describe, it, expect, beforeAll, afterAll } from 'bun:test'
+import { Database } from 'bun:sqlite'
+import { drizzle } from 'drizzle-orm/bun-sqlite'
+import * as schema from '../schema/sqlite.ts'
+import { initDatabase } from '../init.ts'
+import {
+  insertMemory,
+  getMemory,
+  searchMemories,
+  softDeleteMemory,
+  getMemoriesByFile,
+} from '../operations/memories.ts'
+import { insertPending, batchProcessPending } from '../operations/pending.ts'
+import { loadConfig } from '../config.ts'
+import type { SQLiteAdapter } from '../adapters/sqlite.ts'
+import type { NewMemory, NewPendingReview } from '../schema/types.ts'
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+function makeInMemoryAdapter(): SQLiteAdapter {
+  const raw = new Database(':memory:')
+  raw.exec('PRAGMA journal_mode = WAL')
+  raw.exec('PRAGMA foreign_keys = ON')
+  const db = drizzle(raw, { schema })
+  return {
+    db,
+    raw,
+    close() {
+      raw.close()
+    },
+  }
+}
+
+const sampleMemory: NewMemory = {
+  id: undefined,
+  type: 'decision',
+  domain: ['backend', 'database'],
+  title: 'Use SQLite for local storage',
+  subtitle: 'Chosen over DuckDB',
+  narrative:
+    'We evaluated multiple embedded databases and decided SQLite is the best fit for local recall storage due to its FTS5 support and zero-config setup.',
+  facts: ['SQLite has FTS5 built-in', 'No separate server needed'],
+  project: 'recall',
+  repo: 'claude-recall',
+  files: ['packages/core/src/adapters/sqlite.ts'],
+  tags: ['sqlite', 'architecture'],
+  git_branch: 'main',
+  confidence: 3,
+  linked_memories: [],
+  session_id: 'sess-001',
+  created_at: undefined,
+  updated_at: undefined,
+  deleted_at: undefined,
+}
+
+// ─── Tests ────────────────────────────────────────────────────────────────────
+
+describe('memories', () => {
+  let adapter: SQLiteAdapter
+
+  beforeAll(async () => {
+    adapter = makeInMemoryAdapter()
+    const config = loadConfig()
+    await initDatabase(adapter, config)
+  })
+
+  afterAll(() => {
+    adapter.close()
+  })
+
+  it('insert and get round-trip', async () => {
+    const inserted = await insertMemory(adapter.db, sampleMemory)
+
+    expect(inserted.id).toBeTruthy()
+    expect(inserted.title).toBe(sampleMemory.title)
+    expect(inserted.type).toBe('decision')
+    expect(inserted.narrative).toBe(sampleMemory.narrative)
+    expect(inserted.confidence).toBe(3)
+
+    const fetched = await getMemory(adapter.db, inserted.id)
+    expect(fetched).not.toBeNull()
+    expect(fetched!.id).toBe(inserted.id)
+    expect(fetched!.title).toBe(sampleMemory.title)
+  })
+
+  it('searchMemories — full text search with FTS5', async () => {
+    // Insert a second distinct memory to verify filtering (no overlapping files)
+    await insertMemory(adapter.db, {
+      ...sampleMemory,
+      id: undefined,
+      title: 'Use Postgres for production deployments',
+      narrative: 'For cloud deployments we chose Postgres with pgvector extension.',
+      tags: ['postgres', 'production'],
+      files: ['packages/core/src/adapters/postgres.ts'],
+    })
+
+    // Search for "SQLite" — should match first memory
+    const result = await searchMemories(adapter.db, { q: 'SQLite' })
+    expect(result.total).toBeGreaterThanOrEqual(1)
+    const titles = result.items.map((m) => m.title)
+    expect(titles.some((t) => t.includes('SQLite'))).toBe(true)
+
+    // Search for "pgvector" — should match the second memory
+    const result2 = await searchMemories(adapter.db, { q: 'pgvector' })
+    expect(result2.total).toBeGreaterThanOrEqual(1)
+    expect(result2.items[0]?.narrative).toContain('pgvector')
+  })
+
+  it('searchMemories — file-based lookup', async () => {
+    // The first inserted memory has files: ['packages/core/src/adapters/sqlite.ts']
+    const result = await searchMemories(adapter.db, {
+      file: 'packages/core/src/adapters/sqlite.ts',
+    })
+    expect(result.total).toBeGreaterThanOrEqual(1)
+    const titles = result.items.map((m) => m.title)
+    expect(titles.some((t) => t.includes('SQLite'))).toBe(true)
+    // The postgres-adapter file should NOT appear here
+    expect(titles.every((t) => !t.includes('Postgres'))).toBe(true)
+  })
+
+  it('getMemoriesByFile', async () => {
+    const rows = await getMemoriesByFile(
+      adapter.db,
+      'packages/core/src/adapters/sqlite.ts',
+      'claude-recall',
+    )
+    expect(rows.length).toBeGreaterThanOrEqual(1)
+    const titles = rows.map((m) => m.title)
+    expect(titles.some((t) => t.includes('SQLite'))).toBe(true)
+  })
+
+  it('softDeleteMemory — filtered from search', async () => {
+    const mem = await insertMemory(adapter.db, {
+      ...sampleMemory,
+      id: undefined,
+      title: 'Temporary decision to be deleted',
+      tags: ['to-delete'],
+    })
+
+    // Verify it shows up in search
+    const before = await searchMemories(adapter.db, { q: 'Temporary decision' })
+    expect(before.total).toBeGreaterThanOrEqual(1)
+
+    // Soft delete it
+    await softDeleteMemory(adapter.db, mem.id)
+
+    // Should not appear in search now
+    const after = await searchMemories(adapter.db, { q: 'Temporary decision' })
+    const ids = after.items.map((m) => m.id)
+    expect(ids).not.toContain(mem.id)
+  })
+
+  it('batchProcessPending — approve one, decline one', async () => {
+    const pending1: NewPendingReview = {
+      id: undefined,
+      session_id: 'sess-batch',
+      type: 'feature',
+      domain: ['frontend'],
+      title: 'Add dark mode toggle',
+      subtitle: null,
+      narrative: 'Implemented dark mode toggle using CSS variables.',
+      facts: ['Uses prefers-color-scheme media query'],
+      project: 'recall',
+      repo: 'claude-recall',
+      files: ['packages/cli/src/ui.ts'],
+      tags: ['ui', 'dark-mode'],
+      git_branch: 'feature/dark-mode',
+      status: undefined,
+      created_at: undefined,
+    }
+
+    const pending2: NewPendingReview = {
+      id: undefined,
+      session_id: 'sess-batch',
+      type: 'change',
+      domain: ['backend'],
+      title: 'Dropped unused Redis dependency',
+      subtitle: null,
+      narrative: 'Removed Redis since we are using SQLite for caching.',
+      facts: [],
+      project: 'recall',
+      repo: 'claude-recall',
+      files: [],
+      tags: ['refactor'],
+      git_branch: 'feature/dark-mode',
+      status: undefined,
+      created_at: undefined,
+    }
+
+    const inserted = await insertPending(adapter.db, [pending1, pending2])
+    expect(inserted.length).toBe(2)
+
+    const id1 = inserted[0]!.id
+    const id2 = inserted[1]!.id
+
+    const result = await batchProcessPending(
+      adapter.db,
+      [{ id: id1 }], // approve first
+      [id2],          // decline second
+    )
+
+    expect(result.saved.length).toBe(1)
+    expect(result.declined).toBe(1)
+
+    const savedMemory = result.saved[0]!
+    expect(savedMemory.title).toBe('Add dark mode toggle')
+    expect(savedMemory.type).toBe('feature')
+
+    // Verify the approved memory appears in regular search
+    const searchResult = await searchMemories(adapter.db, { project: 'recall', repo: 'claude-recall' })
+    const ids = searchResult.items.map((m) => m.id)
+    expect(ids).toContain(savedMemory.id)
+  })
+})
