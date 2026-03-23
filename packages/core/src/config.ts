@@ -6,6 +6,7 @@ export interface RecallConfig {
   dataDir: string
   dbAdapter: 'sqlite' | 'postgres'
   databaseUrl?: string
+  workerHost?: string
   workerPort: number
   dashboardPort: number
 }
