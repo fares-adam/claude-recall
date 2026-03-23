@@ -27,7 +27,7 @@ export function registerSearchTools(server: McpServer, workerUrl: string): void 
   // recall_search
   server.tool(
     'recall_search',
-    'Full-text search over memories.',
+    'Full-text search over memories. Use when you know a keyword, topic, or concept to search for. For file-specific context use recall_by_file; for session start use recall_context.',
     {
       query: z.string().describe('Search query text'),
       type: z.enum(MEMORY_TYPE_VALUES).optional().describe('Filter by memory type'),
@@ -88,7 +88,7 @@ export function registerSearchTools(server: McpServer, workerUrl: string): void 
   // recall_recent
   server.tool(
     'recall_recent',
-    'Get most recently saved memories.',
+    'Get the most recently saved memories, newest first. Use to quickly see what was worked on last.',
     {
       project: z.string().optional().describe('Filter by project'),
       repo: z.string().optional().describe('Filter by repository'),
@@ -99,6 +99,8 @@ export function registerSearchTools(server: McpServer, workerUrl: string): void 
         project,
         repo,
         limit: limit ?? 10,
+        sort: 'created_at',
+        order: 'desc',
       })
 
       const result = await workerFetch(url)
@@ -154,12 +156,14 @@ export function registerSearchTools(server: McpServer, workerUrl: string): void 
     async ({ tags }) => {
       const seen = new Set<string>()
       const merged: Memory[] = []
+      const errors: string[] = []
 
       for (const tag of tags) {
         const url = buildMemoryUrl(workerUrl, { tag, limit: 50 })
         const result = await workerFetch(url)
         if (!result.ok) {
-          return { content: [{ type: 'text', text: `Error fetching tag "${tag}": ${result.error}` }] }
+          errors.push(`⚠️ Could not fetch tag '${tag}': ${result.error}`)
+          continue
         }
 
         const body = result.data as MemoryListResponse
@@ -171,8 +175,13 @@ export function registerSearchTools(server: McpServer, workerUrl: string): void 
         }
       }
 
+      const parts: string[] = [formatMemoryList(merged)]
+      if (errors.length > 0) {
+        parts.push(errors.join('\n'))
+      }
+
       return {
-        content: [{ type: 'text', text: formatMemoryList(merged) }],
+        content: [{ type: 'text', text: parts.join('\n\n') }],
       }
     },
   )

@@ -52,10 +52,7 @@ export function registerContextTools(server: McpServer, workerUrl: string): void
         if (!body.items || body.items.length === 0) {
           parts.push('*No memories yet.*')
         } else {
-          for (const m of body.items) {
-            const domains = Array.isArray(m.domain) ? m.domain.join(', ') : ''
-            parts.push(`**[${m.type}] ${m.title}** (${domains})\n${m.narrative}\n`)
-          }
+          parts.push(body.items.map(formatMemory).join('\n\n---\n\n'))
         }
       }
 
