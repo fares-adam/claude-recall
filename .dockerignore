@@ -1,0 +1,17 @@
+node_modules
+.git
+.github
+*.log
+dist
+.next
+out
+coverage
+packages/dashboard
+packages/cli
+integrations
+docs
+*.md
+*.db
+*.db-shm
+*.db-wal
+.env*
