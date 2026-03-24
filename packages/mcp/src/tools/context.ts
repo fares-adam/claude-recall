@@ -1,15 +1,10 @@
 import { z } from 'zod'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { formatMemory, workerFetch } from '../types.js'
-import type { Memory, Session } from '../types.js'
+import type { Memory } from '../types.js'
 
 interface MemoryListResponse {
   items: Memory[]
-  total: number
-}
-
-interface SessionListResponse {
-  items: Session[]
   total: number
 }
 
@@ -31,14 +26,8 @@ export function registerContextTools(server: McpServer, workerUrl: string): void
       if (project) memoriesUrl.searchParams.set('project', project)
       memoriesUrl.searchParams.set('limit', String(limit ?? 10))
 
-      // 2. Fetch last session
-      const sessionsUrl = new URL(`${workerUrl}/api/sessions`)
-      if (repo) sessionsUrl.searchParams.set('repo', repo)
-      sessionsUrl.searchParams.set('limit', '1')
-
-      const [memoriesResult, sessionsResult] = await Promise.all([
+      const [memoriesResult] = await Promise.all([
         workerFetch(memoriesUrl.toString()),
-        workerFetch(sessionsUrl.toString()),
       ])
 
       const parts: string[] = []
@@ -53,31 +42,6 @@ export function registerContextTools(server: McpServer, workerUrl: string): void
           parts.push('*No memories yet.*')
         } else {
           parts.push(body.items.map(formatMemory).join('\n\n---\n\n'))
-        }
-      }
-
-      // Last session section
-      parts.push('\n## Last Session')
-      if (!sessionsResult.ok) {
-        parts.push(`*(Error fetching sessions: ${sessionsResult.error})*`)
-      } else {
-        const body = sessionsResult.data as SessionListResponse
-        const lastSession = body?.items?.[0]
-        if (!lastSession) {
-          parts.push('*No previous session found.*')
-        } else {
-          const lines: string[] = []
-          if (lastSession.session_goal) lines.push(`**Goal:** ${lastSession.session_goal}`)
-          if (lastSession.summary) lines.push(`**Summary:** ${lastSession.summary}`)
-          if (lastSession.repo) lines.push(`**Repo:** ${lastSession.repo}`)
-          if (lastSession.git_branch) lines.push(`**Branch:** ${lastSession.git_branch}`)
-          if (lastSession.memories_saved) {
-            lines.push(`**Memories saved:** ${lastSession.memories_saved}`)
-          }
-          if (lastSession.started_at) {
-            lines.push(`**Date:** ${new Date(lastSession.started_at).toLocaleDateString()}`)
-          }
-          parts.push(lines.length > 0 ? lines.join('\n') : '*No session details available.*')
         }
       }
 

@@ -27,7 +27,7 @@ Recall flips the model: Claude proposes, you decide.
 - **Domain classification** — backend / frontend / api / db / ui-ux / infra and more
 - **Confidence rating** — 1–3 scale so stale memories are surfaced with appropriate weight
 - **Knowledge graph** — link related memories together
-- **Beautiful dashboard** — timeline, review queue, file explorer, sessions, stats
+- **Beautiful dashboard** — timeline grouped by domain + repo, review queue, file explorer
 - **Dual DB** — SQLite locally (zero config), Postgres for cloud/team use
 - **Full Claude Code integration** — MCP server + hooks + skill, drop-in replacement
 
@@ -85,7 +85,7 @@ Reply: e.g. "1a 2a" or "1e title: better title | 2d"
 Only approved items reach the database.
 
 ### 4. Dashboard
-Open `http://localhost:3001` to browse your memory timeline, manage the review queue, explore memories by file, and view session stats.
+Open `http://localhost:3001` to browse your memory timeline (grouped by domain and repo), manage the review queue, and explore memories by file.
 
 ---
 
@@ -143,7 +143,7 @@ recall/
 
 ## Integration Guide
 
-See [docs/claude-code-integration.md](docs/claude-code-integration.md) for step-by-step Claude Code setup.
+See [integrations/claude-code/README.md](integrations/claude-code/README.md) for the full Claude Code setup — MCP server, session-start hook, session-wrap skill, tool reference, and the complete session lifecycle.
 
 ---
 

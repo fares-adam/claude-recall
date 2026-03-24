@@ -2,11 +2,13 @@ import { Hono } from 'hono'
 import {
   searchMemories,
   getMemoriesByFile,
+  getMemoriesByFolder,
   getMemory,
   getLinkedMemories,
   insertMemory,
   updateMemory,
   softDeleteMemory,
+  getDomainSummary,
   MEMORY_TYPES,
   type AnyDB,
   type SearchParams,
@@ -47,6 +49,25 @@ export function memoriesRouter(db: AnyDB) {
       limit: params.limit ?? 50,
       offset: params.offset ?? 0,
     })
+  })
+
+  // GET /api/memories/summary — domain × repo counts for sidebar navigation
+  app.get('/summary', async (c) => {
+    const rows = await getDomainSummary(db)
+    return c.json(rows)
+  })
+
+  // GET /api/memories/by-folder?path=src/foo/&repo=product-services
+  app.get('/by-folder', async (c) => {
+    const path = c.req.query('path')
+    const repo = c.req.query('repo')
+
+    if (!path) {
+      return validationError(c, 'path query parameter is required')
+    }
+
+    const memories = await getMemoriesByFolder(db, path, repo)
+    return c.json(memories)
   })
 
   // GET /api/memories/by-file

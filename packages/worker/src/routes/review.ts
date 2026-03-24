@@ -72,6 +72,18 @@ export function reviewRouter(db: AnyDB) {
     }
 
     try {
+      if (body.status === 'approved') {
+        // Use batchProcessPending so the memory is actually written to the memories table
+        const result = await batchProcessPending(
+          sqliteDb,
+          [{ id, edits: body.edits }],
+          [],
+        )
+        const saved = result.saved[0]
+        if (!saved) return notFound(c)
+        return c.json(saved)
+      }
+
       const updated = await updatePendingStatus(sqliteDb, id, body.status, body.edits)
       return c.json(updated)
     } catch (err) {

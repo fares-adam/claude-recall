@@ -1,6 +1,6 @@
-import type { Memory, Session } from '@recall/core'
+import type { Memory } from '@recall/core'
 
-export type { Memory, Session }
+export type { Memory }
 
 // Re-export MemoryType for use across tools
 export const MEMORY_TYPE_VALUES = [
@@ -31,13 +31,16 @@ export function formatMemory(m: Memory): string {
   const domains = Array.isArray(m.domain) ? m.domain.join(', ') : ''
   const tags = Array.isArray(m.tags) && m.tags.length > 0 ? `[${m.tags.join(', ')}]` : ''
 
+  const ageInDays = Math.floor((Date.now() - new Date(m.created_at).getTime()) / 86_400_000)
+  const staleWarning = ageInDays > 180 ? ' ⚠️ LIKELY STALE' : ageInDays > 60 ? ' (~may be stale)' : ''
+
   const lines: string[] = [
     `${emoji} **${m.title}** ${confidence}`,
     m.subtitle ? `*${m.subtitle}*` : '',
     `> ${m.narrative}`,
     Array.isArray(m.facts) && m.facts.length > 0 ? m.facts.map((f: string) => `- ${f}`).join('\n') : '',
     `📁 ${m.repo ?? 'unknown'} · ${m.git_branch ?? 'unknown'} ${domains} ${tags}`,
-    `📅 ${new Date(m.created_at).toLocaleDateString()}`,
+    `📅 ${ageInDays}d ago${staleWarning}`,
   ]
 
   return lines.filter(Boolean).join('\n')

@@ -48,9 +48,10 @@ export function registerReviewTools(server: McpServer, workerUrl: string): void 
         return { content: [{ type: 'text', text: `Error: ${result.error}` }] }
       }
 
-      const body = result.data as { count: number }
+      const body = result.data as { count: number; items: Array<{ id: string; title: string }> }
+      const idList = body.items.map((item, i) => `[${i + 1}] ${item.id} — ${item.title}`).join('\n')
       return {
-        content: [{ type: 'text', text: `Staged ${body.count} candidate${body.count !== 1 ? 's' : ''} for review.` }],
+        content: [{ type: 'text', text: `Staged ${body.count} candidate${body.count !== 1 ? 's' : ''} for review.\n${idList}` }],
       }
     },
   )

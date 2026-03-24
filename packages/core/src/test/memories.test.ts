@@ -32,7 +32,6 @@ function makeInMemoryAdapter(): SQLiteAdapter {
 }
 
 const sampleMemory: NewMemory = {
-  id: undefined,
   type: 'decision',
   domain: ['backend', 'database'],
   title: 'Use SQLite for local storage',
@@ -48,9 +47,6 @@ const sampleMemory: NewMemory = {
   confidence: 3,
   linked_memories: [],
   session_id: 'sess-001',
-  created_at: undefined,
-  updated_at: undefined,
-  deleted_at: undefined,
 }
 
 // ─── Tests ────────────────────────────────────────────────────────────────────
@@ -152,7 +148,6 @@ describe('memories', () => {
 
   it('batchProcessPending — approve one, decline one', async () => {
     const pending1: NewPendingReview = {
-      id: undefined,
       session_id: 'sess-batch',
       type: 'feature',
       domain: ['frontend'],
@@ -165,12 +160,9 @@ describe('memories', () => {
       files: ['packages/cli/src/ui.ts'],
       tags: ['ui', 'dark-mode'],
       git_branch: 'feature/dark-mode',
-      status: undefined,
-      created_at: undefined,
     }
 
     const pending2: NewPendingReview = {
-      id: undefined,
       session_id: 'sess-batch',
       type: 'change',
       domain: ['backend'],
@@ -183,8 +175,6 @@ describe('memories', () => {
       files: [],
       tags: ['refactor'],
       git_branch: 'feature/dark-mode',
-      status: undefined,
-      created_at: undefined,
     }
 
     const inserted = await insertPending(adapter.db, [pending1, pending2])

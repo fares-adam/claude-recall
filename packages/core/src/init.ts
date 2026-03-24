@@ -8,21 +8,6 @@ function isSQLiteAdapter(adapter: DatabaseAdapter): adapter is SQLiteAdapter {
 }
 
 const SQLITE_DDL = /* sql */ `
-CREATE TABLE IF NOT EXISTS sessions (
-  id TEXT PRIMARY KEY,
-  project TEXT,
-  repo TEXT,
-  git_branch TEXT,
-  session_goal TEXT,
-  domain_focus TEXT NOT NULL DEFAULT '[]',
-  summary TEXT,
-  prompt_count INTEGER NOT NULL DEFAULT 0,
-  memories_saved INTEGER NOT NULL DEFAULT 0,
-  files_touched TEXT NOT NULL DEFAULT '[]',
-  started_at INTEGER NOT NULL DEFAULT (unixepoch() * 1000),
-  ended_at INTEGER
-);
-
 CREATE TABLE IF NOT EXISTS memories (
   id TEXT PRIMARY KEY,
   type TEXT NOT NULL CHECK(type IN ('decision','discovery','bugfix','feature','change','refactor')),
@@ -105,21 +90,6 @@ END;
 `
 
 const POSTGRES_DDL = /* sql */ `
-CREATE TABLE IF NOT EXISTS sessions (
-  id TEXT PRIMARY KEY,
-  project TEXT,
-  repo TEXT,
-  git_branch TEXT,
-  session_goal TEXT,
-  domain_focus JSONB NOT NULL DEFAULT '[]',
-  summary TEXT,
-  prompt_count INTEGER NOT NULL DEFAULT 0,
-  memories_saved INTEGER NOT NULL DEFAULT 0,
-  files_touched JSONB NOT NULL DEFAULT '[]',
-  started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  ended_at TIMESTAMPTZ
-);
-
 CREATE TABLE IF NOT EXISTS memories (
   id TEXT PRIMARY KEY,
   type TEXT NOT NULL CHECK(type IN ('decision','discovery','bugfix','feature','change','refactor')),

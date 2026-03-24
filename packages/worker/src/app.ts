@@ -4,7 +4,6 @@ import { logger } from 'hono/logger'
 import { loadConfig, getDatabase, initDatabase } from '@recall/core'
 import { memoriesRouter } from './routes/memories.ts'
 import { reviewRouter } from './routes/review.ts'
-import { sessionsRouter } from './routes/sessions.ts'
 import { metaRouter } from './routes/meta.ts'
 import { errorHandler, notFound } from './middleware/errors.ts'
 
@@ -23,7 +22,6 @@ export async function createApp() {
   // Mount routes
   app.route('/api/memories', memoriesRouter(db))
   app.route('/api/review', reviewRouter(db))
-  app.route('/api/sessions', sessionsRouter(db))
   app.route('/api', metaRouter(db, config.workerPort))
 
   // Global 404 handler

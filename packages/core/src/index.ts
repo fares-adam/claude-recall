@@ -3,13 +3,12 @@ export { loadConfig, saveConfig } from './config.ts'
 export type { RecallConfig } from './config.ts'
 
 // Schema — SQLite (canonical)
-export { memories, pendingReview, sessions, memoryFiles } from './schema/sqlite.ts'
+export { memories, pendingReview, memoryFiles } from './schema/sqlite.ts'
 
 // Schema — Postgres
 export {
   memories as pgMemories,
   pendingReview as pgPendingReview,
-  sessions as pgSessions,
   memoryFiles as pgMemoryFiles,
 } from './schema/postgres.ts'
 
@@ -19,13 +18,11 @@ export type {
   NewMemory,
   PendingReview,
   NewPendingReview,
-  Session,
-  NewSession,
   MemoryFile,
   Domain,
   MemoryType,
 } from './schema/types.ts'
-export { DOMAINS, MEMORY_TYPES, normaliseMemory, normalisePendingReview, normaliseSession } from './schema/types.ts'
+export { DOMAINS, MEMORY_TYPES, normaliseMemory, normalisePendingReview } from './schema/types.ts'
 
 // Adapters
 export { getDatabase } from './adapters/index.ts'
@@ -44,10 +41,12 @@ export {
   softDeleteMemory,
   searchMemories,
   getMemoriesByFile,
+  getMemoriesByFolder,
   getLinkedMemories,
   getRecentMemories,
+  getDomainSummary,
 } from './operations/memories.ts'
-export type { SearchParams, AnyDB } from './operations/memories.ts'
+export type { SearchParams, AnyDB, DomainRepoCount } from './operations/memories.ts'
 
 // Operations — pending
 export {
@@ -57,10 +56,3 @@ export {
   batchProcessPending,
 } from './operations/pending.ts'
 
-// Operations — sessions
-export {
-  upsertSession,
-  getSession,
-  updateSession,
-  listSessions,
-} from './operations/sessions.ts'

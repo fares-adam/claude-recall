@@ -159,7 +159,7 @@ export async function updateMemory(
         if (fileList.length > 0) {
           const repoRow = raw.query<{ repo: string | null }, [string]>(
             `SELECT repo FROM memories WHERE id = ?`,
-          ).get([id])
+          ).get(id)
           const repo = repoRow?.repo ?? null
           for (const fp of fileList) {
             raw.run(
@@ -277,10 +277,10 @@ async function searchMemoriesSQLite(
 
       const rows = client
         .query<Record<string, unknown>, (string | number)[]>(selectSQL)
-        .all(selectBindings) as Memory[]
+        .all(...selectBindings) as unknown as Memory[]
       const countRow = client
         .query<{ count: number }, (string | number)[]>(countSQL)
-        .all(countBindings)
+        .all(...countBindings)
       const total = (countRow[0] as { count: number } | undefined)?.count ?? 0
 
       return { items: rows.map((r) => normaliseMemory(r as Parameters<typeof normaliseMemory>[0])), total }
@@ -297,10 +297,10 @@ async function searchMemoriesSQLite(
 
       const rows = client
         .query<Record<string, unknown>, (string | number)[]>(selectSQL)
-        .all([...likeBindings, limit, offset]) as Memory[]
+        .all(...[...likeBindings, limit, offset]) as unknown as Memory[]
       const countRow = client
         .query<{ count: number }, (string | number)[]>(countSQL)
-        .all(likeBindings)
+        .all(...likeBindings)
       const total = (countRow[0] as { count: number } | undefined)?.count ?? 0
 
       return { items: rows.map((r) => normaliseMemory(r as Parameters<typeof normaliseMemory>[0])), total }
@@ -313,10 +313,10 @@ async function searchMemoriesSQLite(
 
   const rows = client
     .query<Record<string, unknown>, (string | number)[]>(selectSQL)
-    .all([...posBindings, limit, offset]) as Memory[]
+    .all(...[...posBindings, limit, offset]) as unknown as Memory[]
   const countRow = client
     .query<{ count: number }, (string | number)[]>(countSQL)
-    .all(posBindings)
+    .all(...posBindings)
   const total = (countRow[0] as { count: number } | undefined)?.count ?? 0
 
   return { items: rows.map((r) => normaliseMemory(r as Parameters<typeof normaliseMemory>[0])), total }
@@ -355,7 +355,8 @@ async function searchMemoriesPostgres(
     )
   }
 
-  let query = db
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let query: any = db
     .select()
     .from(pgMemories)
     .$dynamic()
@@ -438,7 +439,7 @@ export async function getMemoriesByFile(
          WHERE mf.file_path = ? AND mf.repo = ? AND m.deleted_at IS NULL
          ORDER BY m.created_at DESC`,
       )
-      .all([filePath, repo])
+      .all(filePath, repo)
     return rows.map((r) => normaliseMemory(r as Parameters<typeof normaliseMemory>[0]))
   }
 
@@ -449,8 +450,92 @@ export async function getMemoriesByFile(
        WHERE mf.file_path = ? AND m.deleted_at IS NULL
        ORDER BY m.created_at DESC`,
     )
-    .all([filePath])
+    .all(filePath)
   return rows.map((r) => normaliseMemory(r as Parameters<typeof normaliseMemory>[0]))
+}
+
+// ─── Folder Lookup (prefix match) ─────────────────────────────────────────────
+
+export async function getMemoriesByFolder(
+  db: AnyDB,
+  folderPrefix: string,
+  repo?: string,
+): Promise<Memory[]> {
+  // Normalise: ensure trailing slash so "src/foo" doesn't match "src/foobar"
+  const prefix = folderPrefix.endsWith('/') ? folderPrefix : folderPrefix + '/'
+
+  if (isPostgresDB(db)) {
+    const pgDb = db as PostgresDB
+    const conditions = [
+      sql`(${pgMemoryFiles.file_path} LIKE ${prefix + '%'} OR ${pgMemoryFiles.file_path} = ${folderPrefix})`,
+      isNull(pgMemories.deleted_at),
+    ]
+    if (repo) conditions.push(eq(pgMemoryFiles.repo, repo))
+
+    const rows = await pgDb
+      .select({ memories: pgMemories })
+      .from(pgMemories)
+      .innerJoin(pgMemoryFiles, eq(pgMemoryFiles.memory_id, pgMemories.id))
+      .where(and(...conditions))
+      .orderBy(desc(pgMemories.created_at))
+
+    // Deduplicate (a memory may reference multiple files under the same folder)
+    const seen = new Set<string>()
+    return rows
+      .filter((r) => { const id = r.memories.id; if (seen.has(id)) return false; seen.add(id); return true })
+      .map((r) => normaliseMemory(r.memories as Parameters<typeof normaliseMemory>[0]))
+  }
+
+  const client = getRawClient(db as SQLiteDB)
+  const repoClause = repo ? 'AND mf.repo = ?' : ''
+  const bindings: string[] = repo ? [prefix + '%', folderPrefix, repo] : [prefix + '%', folderPrefix]
+
+  const rows = client
+    .query<Record<string, unknown>, string[]>(
+      `SELECT DISTINCT m.* FROM memories m
+       INNER JOIN memory_files mf ON mf.memory_id = m.id
+       WHERE (mf.file_path LIKE ? OR mf.file_path = ?) ${repoClause}
+         AND m.deleted_at IS NULL
+       ORDER BY m.created_at DESC`,
+    )
+    .all(...bindings)
+  return rows.map((r) => normaliseMemory(r as Parameters<typeof normaliseMemory>[0]))
+}
+
+// ─── Domain Summary ────────────────────────────────────────────────────────────
+
+export interface DomainRepoCount {
+  domain: string
+  repo: string
+  count: number
+}
+
+export async function getDomainSummary(db: AnyDB): Promise<DomainRepoCount[]> {
+  if (isPostgresDB(db)) {
+    const rows = await (db as PostgresDB).execute(sql`
+      SELECT
+        COALESCE(domain->>0, 'other') AS domain,
+        COALESCE(repo, 'other') AS repo,
+        COUNT(*)::int AS count
+      FROM ${pgMemories}
+      WHERE deleted_at IS NULL
+      GROUP BY 1, 2
+      ORDER BY 1, 2
+    `)
+    return (rows as unknown as DomainRepoCount[])
+  }
+
+  const client = getRawClient(db as SQLiteDB)
+  return client.query<DomainRepoCount, []>(
+    `SELECT
+       COALESCE(json_extract(domain, '$[0]'), 'other') AS domain,
+       COALESCE(repo, 'other') AS repo,
+       COUNT(*) AS count
+     FROM memories
+     WHERE deleted_at IS NULL
+     GROUP BY 1, 2
+     ORDER BY 1, 2`,
+  ).all()
 }
 
 // ─── Linked Memories ──────────────────────────────────────────────────────────

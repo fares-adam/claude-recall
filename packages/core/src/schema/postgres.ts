@@ -51,22 +51,6 @@ export const pendingReview = pgTable('pending_review', {
     .default(sql`now()`),
 })
 
-export const sessions = pgTable('sessions', {
-  id: text('id').primaryKey(),
-  project: text('project'),
-  repo: text('repo'),
-  git_branch: text('git_branch'),
-  session_goal: text('session_goal'),
-  domain_focus: jsonb('domain_focus').$type<string[]>().default([]),
-  summary: text('summary'),
-  prompt_count: integer('prompt_count').default(0),
-  memories_saved: integer('memories_saved').default(0),
-  files_touched: jsonb('files_touched').$type<string[]>().default([]),
-  started_at: timestamp('started_at', { withTimezone: true })
-    .notNull()
-    .default(sql`now()`),
-  ended_at: timestamp('ended_at', { withTimezone: true }),
-})
 
 export const memoryFiles = pgTable(
   'memory_files',

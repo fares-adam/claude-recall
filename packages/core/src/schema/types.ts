@@ -1,12 +1,10 @@
-import type { memories, pendingReview, sessions, memoryFiles } from './sqlite.ts'
+import type { memories, pendingReview, memoryFiles } from './sqlite.ts'
 
 // Raw inferred types from schema (timestamps may be number | Date depending on adapter)
 type RawMemory = typeof memories.$inferSelect
 type RawNewMemory = typeof memories.$inferInsert
 type RawPendingReview = typeof pendingReview.$inferSelect
 type RawNewPendingReview = typeof pendingReview.$inferInsert
-type RawSession = typeof sessions.$inferSelect
-type RawNewSession = typeof sessions.$inferInsert
 
 // Normalised runtime types — timestamps are always Date regardless of adapter
 export interface Memory extends Omit<RawMemory, 'created_at' | 'updated_at' | 'deleted_at'> {
@@ -29,15 +27,6 @@ export interface NewPendingReview extends Omit<RawNewPendingReview, 'created_at'
   created_at?: Date
 }
 
-export interface Session extends Omit<RawSession, 'started_at' | 'ended_at'> {
-  started_at: Date
-  ended_at: Date | null
-}
-
-export interface NewSession extends Omit<RawNewSession, 'started_at' | 'ended_at'> {
-  started_at?: Date
-  ended_at?: Date | null
-}
 
 export type MemoryFile = typeof memoryFiles.$inferSelect
 
@@ -55,9 +44,22 @@ function toDateRequired(val: number | Date | null | undefined): Date {
   return d
 }
 
+function parseJsonArray(val: unknown): string[] {
+  if (Array.isArray(val)) return val
+  if (typeof val === 'string') {
+    try { return JSON.parse(val) } catch { return [] }
+  }
+  return []
+}
+
 export function normaliseMemory(raw: RawMemory): Memory {
   return {
     ...raw,
+    domain: parseJsonArray(raw.domain),
+    facts: parseJsonArray(raw.facts),
+    files: parseJsonArray(raw.files),
+    tags: parseJsonArray(raw.tags),
+    linked_memories: parseJsonArray(raw.linked_memories),
     created_at: toDateRequired(raw.created_at),
     updated_at: toDateRequired(raw.updated_at),
     deleted_at: toDate(raw.deleted_at),
@@ -67,17 +69,14 @@ export function normaliseMemory(raw: RawMemory): Memory {
 export function normalisePendingReview(raw: RawPendingReview): PendingReview {
   return {
     ...raw,
+    domain: parseJsonArray(raw.domain),
+    facts: parseJsonArray(raw.facts),
+    files: parseJsonArray(raw.files),
+    tags: parseJsonArray(raw.tags),
     created_at: toDateRequired(raw.created_at),
   }
 }
 
-export function normaliseSession(raw: RawSession): Session {
-  return {
-    ...raw,
-    started_at: toDateRequired(raw.started_at),
-    ended_at: toDate(raw.ended_at),
-  }
-}
 
 export const DOMAINS = [
   'backend',

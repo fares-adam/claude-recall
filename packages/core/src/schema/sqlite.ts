@@ -51,22 +51,6 @@ export const pendingReview = sqliteTable('pending_review', {
     .default(sql`(unixepoch() * 1000)`),
 })
 
-export const sessions = sqliteTable('sessions', {
-  id: text('id').primaryKey(),
-  project: text('project'),
-  repo: text('repo'),
-  git_branch: text('git_branch'),
-  session_goal: text('session_goal'),
-  domain_focus: text('domain_focus', { mode: 'json' }).$type<string[]>().default([]),
-  summary: text('summary'),
-  prompt_count: integer('prompt_count').default(0),
-  memories_saved: integer('memories_saved').default(0),
-  files_touched: text('files_touched', { mode: 'json' }).$type<string[]>().default([]),
-  started_at: integer('started_at', { mode: 'timestamp_ms' })
-    .notNull()
-    .default(sql`(unixepoch() * 1000)`),
-  ended_at: integer('ended_at', { mode: 'timestamp_ms' }),
-})
 
 export const memoryFiles = sqliteTable(
   'memory_files',

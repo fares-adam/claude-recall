@@ -51,7 +51,7 @@ function formatMemories(memories: unknown[]): string {
 export async function hookCmd(args: string[]): Promise<void> {
   if (args[0] !== 'session-start') {
     // Unknown hook subcommand — do nothing, output empty
-    process.stdout.write(JSON.stringify({ hookSpecificOutput: '' }) + '\n')
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: '' } }) + '\n')
     return
   }
 
@@ -71,12 +71,10 @@ export async function hookCmd(args: string[]): Promise<void> {
 
     const res = await fetch(url.toString(), { signal: AbortSignal.timeout(3000) })
     if (res.ok) {
-      const data = await res.json() as { memories?: unknown[]; data?: unknown[] } | unknown[]
+      const data = await res.json() as { items?: unknown[] } | unknown[]
       const list: unknown[] = Array.isArray(data)
         ? data
-        : (data as { memories?: unknown[]; data?: unknown[] }).memories
-          ?? (data as { memories?: unknown[]; data?: unknown[] }).data
-          ?? []
+        : (data as { items?: unknown[] }).items ?? []
       memoriesText = formatMemories(list)
     }
   } catch {
@@ -84,16 +82,26 @@ export async function hookCmd(args: string[]): Promise<void> {
   }
 
   const onboardingPrompt = `
+IMPORTANT: Before doing anything else in this session — including invoking any skill or tool — you MUST output the following questions to the user verbatim as your very first response:
+
 ---
 Before we begin, a few quick questions to anchor memory retrieval:
 1. Repo: ${repo || '(unknown)'}  — correct? (y/n or type correction)
 2. Branch: ${branch || '(unknown)'}  — correct? (y/n or type correction)
 3. Goal for this session? (1 sentence)
 4. Domain focus? (backend / frontend / api / db / ui-ux / infra / other / skip)
+
+After the user responds:
+- If they corrected the repo or branch, call \`recall_context\` with the corrected values to reload memories scoped to the right repo/branch.
+- Briefly acknowledge the goal and domain (one line), then proceed with the session.
+- Do not call \`recall_context\` if the repo and branch were confirmed correct — recent memories are already injected above.
 `
 
   const output = {
-    hookSpecificOutput: (memoriesText ? memoriesText + '\n' : '') + onboardingPrompt,
+    hookSpecificOutput: {
+      hookEventName: 'SessionStart',
+      additionalContext: (memoriesText ? memoriesText + '\n' : '') + onboardingPrompt,
+    },
   }
 
   process.stdout.write(JSON.stringify(output) + '\n')

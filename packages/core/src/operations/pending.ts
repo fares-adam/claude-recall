@@ -126,7 +126,7 @@ export async function batchProcessPending(
       files: merged.files ?? [],
       tags: merged.tags ?? [],
       git_branch: merged.git_branch ?? null,
-      confidence: 2,
+      confidence: ((merged as Record<string, unknown>).confidence as number | undefined) ?? 2,
       linked_memories: [],
       session_id: merged.session_id ?? null,
       created_at: now,
