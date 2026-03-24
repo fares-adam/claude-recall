@@ -147,13 +147,6 @@ See [integrations/claude-code/README.md](integrations/claude-code/README.md) for
 
 ---
 
-## Stitch AI Design Prompt
-
-Want to generate your own dashboard design? Use this prompt with [Google Stitch](https://stitch.withgoogle.com):
-
-> Design a web dashboard called **Recall** — an AI session memory manager for developers. Dark mode default. Background: #0f0f11, sidebar: #161618, cards: #1c1c1f, accent: indigo #6366f1. Fixed sidebar with: Timeline, Review Queue (amber badge), File Explorer, Sessions, Search, Stats, Settings. Memory cards have colored left borders by type (decision=indigo, discovery=sky, bugfix=red, feature=violet, change=emerald, refactor=amber), confidence dots (●●●/●●○/●○○), and a footer row with repo name, branch chip, tag pills, file count. Review Queue is a split layout — list left, editable detail right, with Approve/Edit/Decline buttons and keyboard shortcuts A/E/D/J/K. File Explorer shows a repo tree with memory count badges per file. Think Linear meets Raycast — monospace for file paths and IDs, subtle dot-grid empty states, 2px hover lift on cards.
-
----
 
 ## Contributing
 
