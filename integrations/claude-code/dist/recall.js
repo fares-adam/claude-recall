@@ -97,6 +97,14 @@ function loadConfig() {
       config.dbAdapter = adapter;
     }
   }
+  const mode = process.env["RECALL_STARTUP_MODE"];
+  if (mode === "index" || mode === "full" || mode === "off")
+    config.startupMode = mode;
+  if (process.env["RECALL_STARTUP_LIMIT"]) {
+    const n = parseInt(process.env["RECALL_STARTUP_LIMIT"], 10);
+    if (!isNaN(n) && n > 0)
+      config.startupLimit = n;
+  }
   if (process.env["RECALL_PORT"]) {
     const port = parseInt(process.env["RECALL_PORT"], 10);
     if (!isNaN(port))
@@ -120,7 +128,8 @@ var init_config = __esm(() => {
     dataDir: join(homedir(), ".recall"),
     dbAdapter: "sqlite",
     workerPort: 37800,
-    dashboardPort: 3001
+    dashboardPort: 3001,
+    startupMode: "index"
   };
 });
 
@@ -10296,6 +10305,18 @@ async function getMemory(db, id) {
   }
   const rows = await db.select().from(memories).where(eq(memories.id, id)).limit(1);
   return rows[0] ? normaliseMemory(rows[0]) : null;
+}
+async function getMemoryByIdOrPrefix(db, idOrPrefix) {
+  const exact = await getMemory(db, idOrPrefix);
+  if (exact || idOrPrefix.length < 4)
+    return exact;
+  const pattern = idOrPrefix.replace(/[\\%_]/g, (c) => "\\" + c) + "%";
+  if (isPostgresDB(db)) {
+    const rows = await db.select().from(memories2).where(sql`${memories2.id} LIKE ${pattern} ESCAPE '\\'`).limit(2);
+    return rows.length === 1 ? normaliseMemory(rows[0]) : null;
+  }
+  const rows = getRawClient(db).query(`SELECT * FROM memories WHERE id LIKE ? ESCAPE '\\' LIMIT 2`).all(pattern);
+  return rows.length === 1 ? normaliseMemory(rows[0]) : null;
 }
 async function updateMemory(db, id, data) {
   const now = new Date;
@@ -30334,11 +30355,11 @@ function registerSearchTools(server) {
     });
     return text5(formatMemoryList(items));
   }));
-  server.tool("recall_get", "Fetch one or more memories by ID.", { ids: arrayType(stringType()).min(1).describe("Array of memory IDs to fetch") }, ({ ids }) => guarded(async () => {
+  server.tool("recall_get", "Fetch the full text of one or more memories by ID. Accepts the short 8-character IDs shown in the session-start index.", { ids: arrayType(stringType()).min(1).describe("Array of memory IDs to fetch") }, ({ ids }) => guarded(async () => {
     const db = await getDb();
     const parts = [];
     for (const id of ids) {
-      const m = await getMemory(db, id);
+      const m = await getMemoryByIdOrPrefix(db, id);
       parts.push(m ? formatMemory(m) : `\u274C Memory ${id}: not found`);
     }
     return text5(parts.join(`
@@ -30878,6 +30899,27 @@ async function loadMemories(repo, branch, limit = 8) {
     adapter.close();
   }
 }
+var TYPE_SHORT = {
+  decision: "decision",
+  discovery: "discovery",
+  bugfix: "bugfix",
+  feature: "feature",
+  change: "correction",
+  refactor: "refactor"
+};
+function formatIndex(memories, repo) {
+  if (!memories.length)
+    return "";
+  const lines = [`## Recall index \u2014 ${memories.length} ${memories.length === 1 ? "memory" : "memories"} for ${repo} (titles only)`];
+  for (const m of memories) {
+    const days = Math.floor((Date.now() - new Date(m.created_at).getTime()) / 86400000);
+    const stale = days > 180 ? ", likely stale" : days > 60 ? ", maybe stale" : "";
+    lines.push(`- ${m.id.slice(0, 8)} ${TYPE_SHORT[m.type] ?? m.type}: ${m.title} (${days}d${stale})`);
+  }
+  lines.push("", "Before working on anything a title above touches, call recall_get with its id(s) to read the full memory. Do not guess the details from the title.");
+  return lines.join(`
+`);
+}
 function formatMemories(memories, branch) {
   if (!memories.length)
     return "";
@@ -30898,9 +30940,15 @@ function emit(event, additionalContext) {
 }
 async function sessionStart(input) {
   const { repo, branch } = detectScope(input.cwd ?? process.cwd());
+  const config = loadConfig();
+  const mode = config.startupMode ?? "index";
   let memoriesText = "";
   try {
-    memoriesText = formatMemories(await loadMemories(repo, branch), branch);
+    if (mode === "index") {
+      memoriesText = formatIndex(await loadMemories(repo, branch, config.startupLimit ?? 50), repo);
+    } else if (mode === "full") {
+      memoriesText = formatMemories(await loadMemories(repo, branch, config.startupLimit ?? 8), branch);
+    }
   } catch {}
   let compactNote = "";
   if (input.source === "compact" && input.session_id) {
@@ -30920,7 +30968,7 @@ messages) so decisions made before compaction are not lost.
   }
   const guidance = `
 [recall] Memory is scoped to repo "${repo}"${branch ? `, branch "${branch}"` : ""}.
-Recent memories for this repo are listed above (if any). Use recall_search / recall_by_file
+${mode === "off" ? "No memories are preloaded; use" : "Memories for this repo are listed above (if any). Also use"} recall_search / recall_by_file
 when a topic or file looks like it may have history. Do not ask the user anchoring questions.
 When the user says "wrap", follow the session-wrap skill.
 `;

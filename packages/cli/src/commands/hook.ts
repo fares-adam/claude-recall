@@ -50,6 +50,24 @@ async function loadMemories(repo: string, branch: string, limit = 8): Promise<Me
   }
 }
 
+const TYPE_SHORT: Record<string, string> = {
+  decision: 'decision', discovery: 'discovery', bugfix: 'bugfix',
+  feature: 'feature', change: 'correction', refactor: 'refactor',
+}
+
+/** Lean startup context: one line per memory, ~15 tokens each. */
+export function formatIndex(memories: Memory[], repo: string): string {
+  if (!memories.length) return ''
+  const lines = [`## Recall index — ${memories.length} ${memories.length === 1 ? 'memory' : 'memories'} for ${repo} (titles only)`]
+  for (const m of memories) {
+    const days = Math.floor((Date.now() - new Date(m.created_at).getTime()) / 86_400_000)
+    const stale = days > 180 ? ', likely stale' : days > 60 ? ', maybe stale' : ''
+    lines.push(`- ${m.id.slice(0, 8)} ${TYPE_SHORT[m.type] ?? m.type}: ${m.title} (${days}d${stale})`)
+  }
+  lines.push('', 'Before working on anything a title above touches, call recall_get with its id(s) to read the full memory. Do not guess the details from the title.')
+  return lines.join('\n')
+}
+
 function formatMemories(memories: Memory[], branch: string): string {
   if (!memories.length) return ''
   const lines: string[] = ['## Recent Memories\n']
@@ -68,10 +86,16 @@ function emit(event: string, additionalContext: string): void {
 
 async function sessionStart(input: HookInput): Promise<void> {
   const { repo, branch } = detectScope(input.cwd ?? process.cwd())
+  const config = loadConfig()
+  const mode = config.startupMode ?? 'index'
 
   let memoriesText = ''
   try {
-    memoriesText = formatMemories(await loadMemories(repo, branch), branch)
+    if (mode === 'index') {
+      memoriesText = formatIndex(await loadMemories(repo, branch, config.startupLimit ?? 50), repo)
+    } else if (mode === 'full') {
+      memoriesText = formatMemories(await loadMemories(repo, branch, config.startupLimit ?? 8), branch)
+    }
   } catch {
     // DB unavailable — never block the session.
   }
@@ -95,7 +119,7 @@ messages) so decisions made before compaction are not lost.
 
   const guidance = `
 [recall] Memory is scoped to repo "${repo}"${branch ? `, branch "${branch}"` : ''}.
-Recent memories for this repo are listed above (if any). Use recall_search / recall_by_file
+${mode === 'off' ? 'No memories are preloaded; use' : 'Memories for this repo are listed above (if any). Also use'} recall_search / recall_by_file
 when a topic or file looks like it may have history. Do not ask the user anchoring questions.
 When the user says "wrap", follow the session-wrap skill.
 `

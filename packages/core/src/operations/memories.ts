@@ -106,6 +106,22 @@ const UPDATABLE_COLUMNS = new Set([
   'tags', 'git_branch', 'confidence', 'linked_memories', 'session_id',
 ])
 
+/** Accepts a full id or a unique prefix (the startup index shows 8-char ids). */
+export async function getMemoryByIdOrPrefix(db: AnyDB, idOrPrefix: string): Promise<Memory | null> {
+  const exact = await getMemory(db, idOrPrefix)
+  if (exact || idOrPrefix.length < 4) return exact
+  const pattern = idOrPrefix.replace(/[\\%_]/g, (c) => '\\' + c) + '%'
+  if (isPostgresDB(db)) {
+    const rows = await (db as PostgresDB).select().from(pgMemories)
+      .where(sql`${pgMemories.id} LIKE ${pattern} ESCAPE '\\'`).limit(2)
+    return rows.length === 1 ? normaliseMemory(rows[0] as Parameters<typeof normaliseMemory>[0]) : null
+  }
+  const rows = getRawClient(db as SQLiteDB)
+    .query<Record<string, unknown>, [string]>(`SELECT * FROM memories WHERE id LIKE ? ESCAPE '\\' LIMIT 2`)
+    .all(pattern)
+  return rows.length === 1 ? normaliseMemory(rows[0] as Parameters<typeof normaliseMemory>[0]) : null
+}
+
 // ─── Update ────────────────────────────────────────────────────────────────────
 
 export async function updateMemory(

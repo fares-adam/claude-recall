@@ -37,6 +37,7 @@ export { initDatabase } from './init.ts'
 export {
   insertMemory,
   getMemory,
+  getMemoryByIdOrPrefix,
   updateMemory,
   softDeleteMemory,
   searchMemories,

@@ -12,7 +12,7 @@ import {
   updateMemory,
 } from '../operations/memories.ts'
 import { insertPending, batchProcessPending, approvePendingAsUpdate } from '../operations/pending.ts'
-import { findSimilarMemories } from '../operations/memories.ts'
+import { findSimilarMemories, getMemoryByIdOrPrefix } from '../operations/memories.ts'
 import { detectScope } from '../scope.ts'
 import { mkdtempSync } from 'fs'
 import { tmpdir } from 'os'
@@ -116,6 +116,13 @@ describe('memories', () => {
   it('detectScope falls back to the folder name when there is no git remote', () => {
     const dir = mkdtempSync(join(tmpdir(), 'recall-scope-'))
     expect(detectScope(dir).repo).toBe(basename(dir))
+  })
+
+  it('getMemoryByIdOrPrefix resolves the 8-char ids shown in the index', async () => {
+    const m = await insertMemory(adapter.db, { ...sampleMemory, files: [] })
+    expect((await getMemoryByIdOrPrefix(adapter.db, m.id.slice(0, 8)))?.id).toBe(m.id)
+    expect((await getMemoryByIdOrPrefix(adapter.db, m.id))?.id).toBe(m.id)
+    expect(await getMemoryByIdOrPrefix(adapter.db, 'zz')).toBeNull()
   })
 
   it('insert and get round-trip', async () => {

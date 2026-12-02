@@ -118,5 +118,5 @@ Declined {n}
 - **Zero writes before user response.** Stage candidates, present the queue, then wait. Never call `recall_approve` before the user replies.
 - **No memory without a "why".** If you cannot write a clear narrative explaining the reason behind a decision or discovery, skip the item entirely.
 - **One fact per memory.** Do not bundle multiple decisions into one entry. If two things happened for different reasons, they are two memories.
-- **Specific titles.** Titles must be searchable. A vague title like "fixed routing issue" will fail future retrieval. Prefer "React Router v6 requires element prop, not component."
+- **Specific titles.** At session start Claude often sees only the title (index mode), so the title alone must say what the memory is about and when it applies. Titles must be searchable. A vague title like "fixed routing issue" will fail future retrieval. Prefer "React Router v6 requires element prop, not component."
 - **Never write to MEMORY.md.** The `recall_add_pending` and `recall_approve` MCP tools are the only write targets.

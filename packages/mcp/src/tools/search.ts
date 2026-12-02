@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { searchMemories, getMemory, getMemoriesByFile, getLinkedMemories } from '@recall/core'
+import { searchMemories, getMemoryByIdOrPrefix, getMemoriesByFile, getLinkedMemories } from '@recall/core'
 import { formatMemory, MEMORY_TYPE_VALUES } from '../types.js'
 import type { Memory } from '../types.js'
 import { getDb, guarded, text } from '../store.js'
@@ -33,13 +33,13 @@ export function registerSearchTools(server: McpServer): void {
 
   server.tool(
     'recall_get',
-    'Fetch one or more memories by ID.',
+    'Fetch the full text of one or more memories by ID. Accepts the short 8-character IDs shown in the session-start index.',
     { ids: z.array(z.string()).min(1).describe('Array of memory IDs to fetch') },
     ({ ids }) => guarded(async () => {
       const db = await getDb()
       const parts: string[] = []
       for (const id of ids) {
-        const m = await getMemory(db, id)
+        const m = await getMemoryByIdOrPrefix(db, id)
         parts.push(m ? formatMemory(m) : `❌ Memory ${id}: not found`)
       }
       return text(parts.join('\n\n---\n\n'))
