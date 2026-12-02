@@ -101,6 +101,11 @@ export async function getMemory(db: AnyDB, id: string): Promise<Memory | null> {
   return rows[0] ? normaliseMemory(rows[0]) : null
 }
 
+const UPDATABLE_COLUMNS = new Set([
+  'type', 'domain', 'title', 'subtitle', 'narrative', 'facts', 'project', 'repo',
+  'tags', 'git_branch', 'confidence', 'linked_memories', 'session_id',
+])
+
 // ─── Update ────────────────────────────────────────────────────────────────────
 
 export async function updateMemory(
@@ -147,15 +152,19 @@ export async function updateMemory(
         const scalarFields = { ...data }
         delete (scalarFields as Partial<NewMemory> & { files?: unknown }).files
         for (const [col, val] of Object.entries(scalarFields)) {
-          if (val !== undefined) {
-            raw.run(`UPDATE memories SET ${col} = ? WHERE id = ?`, [
-              val instanceof Date ? val.getTime() : (val as string | number | null),
-              id,
-            ])
-          }
+          // Column names cannot be bound as parameters, so only known columns
+          // are allowed through. Anything else is ignored (was SQL injection).
+          if (val === undefined || !UPDATABLE_COLUMNS.has(col)) continue
+          const bound = val instanceof Date
+            ? val.getTime()
+            : Array.isArray(val)
+              ? JSON.stringify(val)
+              : (val as string | number | null)
+          raw.run(`UPDATE memories SET ${col} = ? WHERE id = ?`, [bound, id])
         }
-        raw.run(`DELETE FROM memory_files WHERE memory_id = ?`, [id])
         const fileList: string[] = Array.isArray(data.files) ? data.files : []
+        raw.run(`UPDATE memories SET files = ? WHERE id = ?`, [JSON.stringify(fileList), id])
+        raw.run(`DELETE FROM memory_files WHERE memory_id = ?`, [id])
         if (fileList.length > 0) {
           const repoRow = raw.query<{ repo: string | null }, [string]>(
             `SELECT repo FROM memories WHERE id = ?`,

@@ -9,6 +9,7 @@ import {
   searchMemories,
   softDeleteMemory,
   getMemoriesByFile,
+  updateMemory,
 } from '../operations/memories.ts'
 import { insertPending, batchProcessPending } from '../operations/pending.ts'
 import { loadConfig } from '../config.ts'
@@ -62,6 +63,18 @@ describe('memories', () => {
 
   afterAll(() => {
     adapter.close()
+  })
+
+  it('update with files ignores unknown columns and stores arrays as JSON', async () => {
+    const m = await insertMemory(adapter.db, { ...sampleMemory, files: [] })
+    const updated = await updateMemory(adapter.db, m.id, {
+      files: ['a.ts'],
+      domain: ['api'],
+      ['title = (select sqlite_version()), narrative' as 'title']: 'x',
+    })
+    expect(updated.title).toBe(sampleMemory.title)
+    expect(updated.domain).toEqual(['api'])
+    expect(updated.files).toEqual(['a.ts'])
   })
 
   it('insert and get round-trip', async () => {

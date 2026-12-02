@@ -58,7 +58,6 @@ export async function hookCmd(args: string[]): Promise<void> {
   const config = loadConfig()
   const repo = await getGitRemote()
   const branch = await getGitBranch()
-  const project = process.cwd().split('/').pop() ?? ''
 
   let memoriesText = ''
   try {
@@ -82,19 +81,11 @@ export async function hookCmd(args: string[]): Promise<void> {
   }
 
   const onboardingPrompt = `
-IMPORTANT: Before doing anything else in this session — including invoking any skill or tool — you MUST output the following questions to the user verbatim as your very first response:
-
----
-Before we begin, a few quick questions to anchor memory retrieval:
-1. Repo: ${repo || '(unknown)'}  — correct? (y/n or type correction)
-2. Branch: ${branch || '(unknown)'}  — correct? (y/n or type correction)
-3. Goal for this session? (1 sentence)
-4. Domain focus? (backend / frontend / api / db / ui-ux / infra / other / skip)
-
-After the user responds:
-- If they corrected the repo or branch, call \`recall_context\` with the corrected values to reload memories scoped to the right repo/branch.
-- Briefly acknowledge the goal and domain (one line), then proceed with the session.
-- Do not call \`recall_context\` if the repo and branch were confirmed correct — recent memories are already injected above.
+[recall] Memory is scoped to repo "${repo || '(none)'}", branch "${branch || '(none)'}".
+Recent memories for this scope are listed above (if any). Use recall_search / recall_by_file
+when a topic or file looks like it may have history. Do not ask the user anchoring questions
+unless they say "recall setup" or the repo/branch above look wrong for their request.
+When the user says "wrap", follow the session-wrap skill.
 `
 
   const output = {
