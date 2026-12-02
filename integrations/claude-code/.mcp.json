@@ -1,8 +1,8 @@
 {
   "mcpServers": {
     "recall": {
-      "command": "bun",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/dist/recall.js", "mcp"]
+      "command": "${CLAUDE_PLUGIN_ROOT}/bin/recall",
+      "args": ["mcp"]
     }
   }
 }
