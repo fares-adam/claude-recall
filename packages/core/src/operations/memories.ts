@@ -605,3 +605,63 @@ export async function getRecentMemories(
     .limit(limit)
   return rows.map((r) => normaliseMemory(r))
 }
+
+// ─── Similarity (duplicate detection) ─────────────────────────────────────────
+
+const STOPWORDS = new Set([
+  'the', 'and', 'for', 'with', 'from', 'that', 'this', 'into', 'over', 'when', 'use',
+  'uses', 'using', 'not', 'are', 'was', 'its', 'has', 'have', 'than', 'via', 'instead',
+])
+
+export function titleTokens(text: string): string[] {
+  return [...new Set(
+    text.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !STOPWORDS.has(w)),
+  )]
+}
+
+export interface SimilarMemory {
+  memory: Memory
+  score: number // 0..1 token overlap with the candidate title
+}
+
+/**
+ * Existing memories that look like the same fact as a candidate, best first.
+ * FTS narrows the field, then title-token overlap (overlap coefficient) decides.
+ * SQLite only; returns [] on Postgres.
+ */
+export async function findSimilarMemories(
+  db: AnyDB,
+  candidate: { title: string; narrative?: string | null; repo?: string | null },
+  opts: { limit?: number; minScore?: number } = {},
+): Promise<SimilarMemory[]> {
+  if (isPostgresDB(db)) return []
+  const tokens = titleTokens(candidate.title)
+  if (tokens.length === 0) return []
+
+  const client = getRawClient(db as SQLiteDB)
+  // Quote every token so FTS5 syntax characters in titles can't break the query.
+  const match = tokens.map((t) => `"${t}"`).join(' OR ')
+  const conditions = ['m.deleted_at IS NULL', 'memories_fts MATCH ?']
+  const bindings: (string | number)[] = [match]
+  if (candidate.repo) {
+    conditions.push('m.repo = ?')
+    bindings.push(candidate.repo)
+  }
+  const rows = client
+    .query<Record<string, unknown>, (string | number)[]>(
+      `SELECT m.* FROM memories m INNER JOIN memories_fts fts ON fts.rowid = m.rowid
+       WHERE ${conditions.join(' AND ')} ORDER BY rank LIMIT 20`,
+    )
+    .all(...bindings)
+
+  const minScore = opts.minScore ?? 0.5
+  const scored: SimilarMemory[] = []
+  for (const r of rows) {
+    const memory = normaliseMemory(r as Parameters<typeof normaliseMemory>[0])
+    const other = new Set(titleTokens(memory.title))
+    const shared = tokens.filter((t) => other.has(t)).length
+    const score = shared / Math.min(tokens.length, other.size || 1)
+    if (score >= minScore) scored.push({ memory, score })
+  }
+  return scored.sort((a, b) => b.score - a.score).slice(0, opts.limit ?? 3)
+}

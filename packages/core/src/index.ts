@@ -45,8 +45,10 @@ export {
   getLinkedMemories,
   getRecentMemories,
   getDomainSummary,
+  findSimilarMemories,
+  titleTokens,
 } from './operations/memories.ts'
-export type { SearchParams, AnyDB, DomainRepoCount } from './operations/memories.ts'
+export type { SearchParams, AnyDB, DomainRepoCount, SimilarMemory } from './operations/memories.ts'
 
 // Operations — pending
 export {
@@ -54,5 +56,10 @@ export {
   getPendingReview,
   updatePendingStatus,
   batchProcessPending,
+  approvePendingAsUpdate,
 } from './operations/pending.ts'
+
+// Scope
+export { detectScope } from './scope.ts'
+export type { Scope } from './scope.ts'
 

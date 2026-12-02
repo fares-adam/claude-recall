@@ -7,14 +7,30 @@ This guide covers everything needed to connect Claude Code to Recall and make th
 ## Prerequisites
 
 - **Bun** installed (`curl -fsSL https://bun.sh/install | bash`)
-- **Recall worker running** (`recall start` or `bun run dev` inside the repo)
 - **Claude Code** installed
 
-The worker must be running at `http://localhost:37800` before starting a Claude Code session. Claude cannot retrieve or save memories without it.
+The worker (`recall start`) is only needed for the dashboard. Claude's tools and hooks read the database directly.
 
 ---
 
-## Setup
+## Install as a plugin (recommended)
+
+Requires [Bun](https://bun.sh) on your `PATH`. In Claude Code:
+
+```
+/plugin install recall --marketplace omaremam/claude-recall
+```
+
+(On older Claude Code: `/plugin marketplace add omaremam/claude-recall`, then `/plugin install recall@claude-recall`.)
+
+This installs the MCP server, the SessionStart/PreCompact hooks and the session-wrap skill in one step,
+and `/plugin uninstall recall` removes them. No worker needs to be running: the tools and hooks open
+`~/.recall/data/recall.db` directly. Run `recall start` only when you want the dashboard.
+
+The plugin runs a prebuilt bundle (`dist/recall.js`). After changing code, rebuild it with
+`bun run build:plugin` from the repo root.
+
+## Manual setup
 
 Three things need to be configured in Claude Code: the MCP server, the session-start hook, and the session-wrap skill.
 

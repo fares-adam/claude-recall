@@ -100,19 +100,12 @@ export async function integrate(): Promise<void> {
     settings.hooks = settings.hooks ?? {}
 
     for (const [eventName, matchers] of Object.entries(hooksConfig.hooks)) {
-      const existing = settings.hooks[eventName] ?? []
-
-      for (const matcher of matchers) {
-        // Check if this exact command is already present
-        const alreadyPresent = existing.some((m) =>
-          m.hooks.some((h) =>
-            matcher.hooks.some((nh) => nh.command === h.command || h.command.includes('hook session-start')),
-          ),
-        )
-        if (!alreadyPresent) {
-          existing.push(matcher)
-        }
-      }
+      // Replace any earlier Recall hook entries (so re-running integrate updates matchers).
+      const isRecall = (cmd: string) => / hook (session-start|pre-compact)$/.test(cmd)
+      const existing = (settings.hooks[eventName] ?? []).filter(
+        (m) => !m.hooks.some((h) => isRecall(h.command)),
+      )
+      existing.push(...matchers)
 
       settings.hooks[eventName] = existing
     }
@@ -121,7 +114,7 @@ export async function integrate(): Promise<void> {
   writeFileSync(settingsPath, JSON.stringify(settings, null, 2), 'utf-8')
   console.log('Recall integrated into Claude Code settings.')
   console.log(`  MCP server: recall ${mcpOk ? '(registered)' : '(manual step needed, see above)'}`)
-  console.log(`  Hook: SessionStart -> bun ${cliEntry} hook session-start`)
+  console.log(`  Hooks: SessionStart + PreCompact -> bun ${cliEntry} hook ...`)
   console.log(`  Skill: ${skillDst}/SKILL.md`)
   console.log('Restart Claude Code to pick these up.')
 }
